@@ -1,0 +1,242 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+/* Monetra Ultra-Clean Aesthetic (Reference Image) */
+html.light, html.dark {
+  --bg-app: #f4f6f8;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-subtle: #f8fafc;
+  --bg-input: #ffffff;
+  --border-main: #edf2f7;
+  --border-focus: #a3e635;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #9ca3af;
+  --primary-lemon: #a3e635;
+  --primary-lemon-hover: #84cc16;
+  --primary-lemon-subtle: #ecfccb;
+  --primary-lemon-dark: #1e290f;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Plus Jakarta Sans', 'Inter', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: #f0f2f5;
+  color: #111827;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+/* Semantic dynamic theme helper classes */
+.theme-app-bg {
+  background-color: var(--bg-app);
+}
+
+.theme-card {
+  background-color: var(--bg-card);
+  border-color: var(--border-main);
+  color: var(--text-primary);
+}
+
+.theme-card-subtle {
+  background-color: var(--bg-card-subtle);
+  border-color: var(--border-main);
+}
+
+.theme-input {
+  background-color: var(--bg-input);
+  border-color: var(--border-main);
+  color: var(--text-primary);
+}
+
+.theme-input:focus {
+  border-color: var(--border-focus);
+}
+
+.theme-border {
+  border-color: var(--border-main);
+}
+
+.theme-text-primary {
+  color: var(--text-primary);
+}
+
+.theme-text-secondary {
+  color: var(--text-secondary);
+}
+
+.theme-text-muted {
+  color: var(--text-muted);
+}
+
+/* Subtle Modern Micro-Interactions & Button Physics (Linear/Apple/Vercel style) */
+@keyframes fadeInSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(15, 23, 42, 0.08);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.04);
+  }
+}
+
+/* Global button interactive physics */
+button:not(:disabled) {
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 0.15s ease,
+              border-color 0.15s ease,
+              box-shadow 0.15s ease;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.975);
+}
+
+/* Primary click feedback */
+.btn-press {
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.15s ease;
+}
+.btn-press:hover {
+  transform: translateY(-1px);
+}
+.btn-press:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+/* Subtle card hover interaction */
+.card-hover {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.2s ease,
+              border-color 0.2s ease;
+}
+.card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+}
+
+/* Tab indicator motion */
+.tab-indicator {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Smooth page enter transition */
+.page-enter {
+  animation: fadeInSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==========================================================================
+   Lemon Green Theme Overrides & Accent Utilities
+   ========================================================================== */
+.bg-lemon-primary {
+  background-color: var(--primary-lemon);
+}
+.text-lemon-primary {
+  color: var(--primary-lemon);
+}
+.border-lemon-primary {
+  border-color: var(--primary-lemon);
+}
+
+/* Global button focus rings to Lemon Green */
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid #84cc16;
+  outline-offset: 1px;
+}
+
+/* ==========================================================================
+   Modern Stealth & Hidden Scrollbar Utilities
+   Removes thick, ugly gray browser scrollbars while keeping smooth scrolling
+   ========================================================================== */
+
+/* Hide scrollbars across the entire app / all browsers */
+* {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE and Edge */
+}
+
+*::-webkit-scrollbar {
+  display: none; /* Chrome, Safari, Opera */
+  width: 0px;
+  height: 0px;
+}
+
+/* Optional helper classes */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ==========================================================================
+   Clean A4 Monochrome Print Styles (Faktur & Surat Jalan PDF)
+   ========================================================================== */
+#print-sheet-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  #print-sheet-portal {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  #print-sheet-portal table {
+    page-break-inside: auto;
+  }
+
+  #print-sheet-portal thead {
+    display: table-header-group;
+  }
+
+  #print-sheet-portal tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+

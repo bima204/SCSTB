@@ -1,0 +1,288 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Calendar,
+  Home,
+  FileText,
+  Store,
+  Wallet,
+  Settings,
+  Clock,
+  Layers,
+} from 'lucide-react';
+import { User, UserRole } from '../../types/accounting';
+import { useTheme } from '../../context/ThemeContext';
+import { AppSidebar, ActivePage } from './AppSidebar';
+import { SettingsModal } from '../settings/SettingsModal';
+
+export { type ActivePage } from './AppSidebar';
+
+interface SidebarLayoutProps {
+  currentUser: User;
+  onRoleChange: (user: User) => void;
+  onLogout?: () => void;
+  activePage: ActivePage;
+  onNavigate: (page: ActivePage) => void;
+  children: React.ReactNode;
+}
+
+export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
+  currentUser,
+  onRoleChange,
+  onLogout,
+  activePage,
+  onNavigate,
+  children,
+}) => {
+  const { theme, toggleTheme } = useTheme();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Keyboard shortcut: Ctrl + B to toggle sidebar
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const todayFormatted = new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date());
+
+  // Determine home dashboard page according to role
+  const getHomeDashboard = (role: UserRole): ActivePage => {
+    if (role === 'admin') return 'admin-dashboard';
+    if (role === 'cashier') return 'cashier-dashboard';
+    if (role === 'accountant') return 'accountant-dashboard';
+    return 'executive-dashboard';
+  };
+
+  const homePage = getHomeDashboard(currentUser.role);
+
+  // Mobile Bottom Navigation Bar Items (matching reference: curved pill bar with raised center button)
+  const isHomeActive =
+    activePage === 'executive-dashboard' ||
+    activePage === 'admin-dashboard' ||
+    activePage === 'cashier-dashboard' ||
+    activePage === 'accountant-dashboard';
+
+  const isDocActive =
+    activePage === 'invoices-delivery' ||
+    activePage === 'invoice-list' ||
+    activePage === 'delivery-order-list';
+
+  const isFinanceActive =
+    activePage === 'financial-reports' ||
+    activePage === 'report-pl' ||
+    activePage === 'report-gl' ||
+    activePage === 'report-cf' ||
+    activePage === 'report-sc' ||
+    activePage === 'payroll-management' ||
+    activePage === 'debts-settlement';
+
+  const isOperationalActive =
+    activePage === 'pos-terminal' ||
+    activePage === 'products-management' ||
+    activePage === 'purchase-receive' ||
+    activePage === 'purchase-adjustment' ||
+    activePage === 'quick-expense';
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-[#F0F2F5] text-slate-900 font-sans p-0 sm:p-4 gap-0 sm:gap-4 select-none">
+      {/* 1. Desktop / Tablet Sidebar (Hidden completely on mobile screens) */}
+      <div className="hidden md:block h-full">
+        <AppSidebar
+          currentUser={currentUser}
+          activePage={activePage}
+          onNavigate={onNavigate}
+          onRoleChange={onRoleChange}
+          onLogout={onLogout}
+          onOpenSettings={() => setSettingsOpen(true)}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+        />
+      </div>
+
+      {/* 2. Main White Container */}
+      <div className="flex-1 flex flex-col min-w-0 h-full bg-[#FAFCFD] rounded-none sm:rounded-[32px] border-0 sm:border border-slate-200/80 shadow-none sm:shadow-sm overflow-hidden relative">
+        {/* Top Navbar */}
+        <header className="h-16 px-4 sm:px-8 flex items-center justify-between shrink-0 border-b border-slate-100 bg-white sm:bg-transparent z-10">
+          {/* Breadcrumb / Left area */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+              {currentUser.role}
+            </span>
+            <span className="text-slate-300">&bull;</span>
+            <span className="text-xs font-bold text-slate-700">
+              {currentUser.name}
+            </span>
+          </div>
+
+          {/* Right Status & Profile Avatar */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 font-medium px-3 py-1.5 rounded-full bg-white border border-slate-200/80 shadow-2xs">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <span>{todayFormatted}</span>
+            </div>
+
+            {/* Profile Avatar Pill: Pada desktop klik untuk toggle sidebar, pada mobile buka modal pengaturan */}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.innerWidth < 768) {
+                  setSettingsOpen(true);
+                } else {
+                  setSidebarCollapsed(!sidebarCollapsed);
+                }
+              }}
+              className="w-9 h-9 rounded-full bg-lime-400 hover:bg-lime-500 text-lime-950 font-black flex items-center justify-center text-xs shadow-xs cursor-pointer transition-transform active:scale-95"
+              title={`${currentUser.name} (${currentUser.role})`}
+            >
+              {currentUser.name.charAt(0)}
+            </button>
+          </div>
+        </header>
+
+        {/* Page Content Viewport (Extra bottom padding on mobile for floating bar) */}
+        <main
+          key={activePage}
+          className="flex-1 overflow-y-auto p-4 pb-28 sm:p-7 sm:pb-7 transition-colors duration-200 page-enter"
+        >
+          {children}
+        </main>
+
+        {/* ===================================================================
+            3. MOBILE FLOATING BOTTOM NAVIGATION BAR (Persis seperti referensi)
+            Hanya tampil di layar ponsel (md:hidden)
+           =================================================================== */}
+        <div className="md:hidden fixed bottom-3 left-4 right-4 z-40">
+          <nav className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl rounded-full px-3 py-1.5 flex items-center justify-around relative">
+            {/* Tab 1: Beranda / Dashboard */}
+            <button
+              type="button"
+              onClick={() => onNavigate(homePage)}
+              className="flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-all"
+            >
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                  isHomeActive ? 'bg-lime-400 text-lime-950 font-bold shadow-xs' : 'text-slate-400'
+                }`}
+              >
+                <Home className="w-4 h-4" />
+              </div>
+              <span
+                className={`text-[10px] mt-0.5 ${
+                  isHomeActive ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
+                }`}
+              >
+                Beranda
+              </span>
+            </button>
+
+            {/* Tab 2: Dokumen (Faktur & SJ) */}
+            <button
+              type="button"
+              onClick={() => onNavigate('invoices-delivery')}
+              className="flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-all"
+            >
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                  isDocActive ? 'bg-lime-400 text-lime-950 font-bold shadow-xs' : 'text-slate-400'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+              </div>
+              <span
+                className={`text-[10px] mt-0.5 ${
+                  isDocActive ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
+                }`}
+              >
+                Faktur &amp; SJ
+              </span>
+            </button>
+
+            {/* Tab 3: Raised Center Button (Aksi Utama / POS / Monitoring) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (currentUser.role === 'cashier') {
+                  onNavigate('pos-terminal');
+                } else if (currentUser.role === 'admin') {
+                  onNavigate('purchase-receive');
+                } else {
+                  onNavigate('financial-reports');
+                }
+              }}
+              className="relative -top-3 w-12 h-12 rounded-full bg-slate-900 text-lime-400 border-4 border-[#F0F2F5] shadow-lg flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+              title="Aksi Cepat"
+            >
+              <Store className="w-5 h-5 text-lime-400" />
+            </button>
+
+            {/* Tab 4: Keuangan / Operasional */}
+            <button
+              type="button"
+              onClick={() => {
+                if (currentUser.role === 'cashier' || currentUser.role === 'admin') {
+                  onNavigate('quick-expense');
+                } else {
+                  onNavigate('financial-reports');
+                }
+              }}
+              className="flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-all"
+            >
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                  isFinanceActive || isOperationalActive
+                    ? 'bg-lime-400 text-lime-950 font-bold shadow-xs'
+                    : 'text-slate-400'
+                }`}
+              >
+                <Wallet className="w-4 h-4" />
+              </div>
+              <span
+                className={`text-[10px] mt-0.5 ${
+                  isFinanceActive || isOperationalActive
+                    ? 'text-slate-900 font-extrabold'
+                    : 'text-slate-400 font-medium'
+                }`}
+              >
+                Keuangan
+              </span>
+            </button>
+
+            {/* Tab 5: Profil / Pengaturan */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-all"
+            >
+              <div className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-800">
+                <Settings className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] mt-0.5 text-slate-400 font-medium">
+                Akun
+              </span>
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      {/* Security & Settings Modal */}
+      <SettingsModal
+        currentUser={currentUser}
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onUserUpdated={onRoleChange}
+      />
+    </div>
+  );
+};

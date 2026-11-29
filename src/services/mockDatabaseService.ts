@@ -1,0 +1,891 @@
+import {
+  User,
+  Shift,
+  ChartOfAccount,
+  Product,
+  StockMovement,
+  PurchaseAndExpense,
+  Sale,
+  Attendance,
+  JournalEntry,
+  PayrollSlip,
+  DeliveryOrder,
+} from '../types/accounting';
+import {
+  calculateMovingAverageHPP,
+  generatePurchaseJournals,
+  generateSaleJournals,
+  generateExpenseJournals,
+  generateStockAdjustmentJournals,
+  evaluateAttendanceStatus,
+  COA_MAP,
+} from './accountingEngine';
+
+import { apiClient } from './apiClient';
+
+const STORAGE_KEY_PREFIX = 'SIMAK_ENTERPRISE_DB_';
+
+// Initial Official Master Data
+const INITIAL_SHIFTS: Shift[] = [
+  { id: 'shift-pagi', shift_name: 'Shift Pagi (08:00 - 16:00)', start_time: '08:00:00', end_time: '16:00:00', grace_period_minutes: 15 },
+  { id: 'shift-siang', shift_name: 'Shift Siang (13:00 - 21:00)', start_time: '13:00:00', end_time: '21:00:00', grace_period_minutes: 15 },
+];
+
+const INITIAL_USERS: User[] = [
+  { id: 'usr-admin-1', name: 'Diki (Admin Gudang)', email: 'diki@simak.local', role: 'admin', pin_code: '112233', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
+  { id: 'usr-admin-2', name: 'Sodik (Logistik & Pengiriman)', email: 'sodik@simak.local', role: 'admin', pin_code: '445566', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
+  { id: 'usr-cashier-1', name: 'Siti Rahmawati', email: 'cashier@simak.local', role: 'cashier', pin_code: '123456', shift_id: 'shift-pagi', daily_wage: 100000, late_penalty_hourly: 20000, is_active: true },
+  { id: 'usr-accountant-1', name: 'Dewi Lestari, SE', email: 'accountant@simak.local', role: 'accountant', pin_code: '654321', shift_id: 'shift-pagi', daily_wage: 150000, late_penalty_hourly: 30000, is_active: true },
+  { id: 'usr-owner-1', name: 'Hendra Gunawan', email: 'owner@simak.local', role: 'owner', pin_code: '999888', daily_wage: 0, late_penalty_hourly: 0, is_active: true },
+];
+
+const INITIAL_COA: ChartOfAccount[] = [
+  { code: '1-101', name: 'Kas Laci Kasir', category: 'ASSET', normal_balance: 'DEBIT', description: 'Uang tunai kasir operasional' },
+  { code: '1-102', name: 'Kas di Bank (BCA/Mandiri)', category: 'ASSET', normal_balance: 'DEBIT', description: 'Saldo rekening bank & QRIS' },
+  { code: '1-103', name: 'Piutang Usaha', category: 'ASSET', normal_balance: 'DEBIT', description: 'Tagihan piutang pihak ketiga' },
+  { code: '1-104', name: 'Persediaan Barang Dagang', category: 'ASSET', normal_balance: 'DEBIT', description: 'Nilai persediaan barang di gudang' },
+  { code: '2-101', name: 'Utang Usaha / Supplier', category: 'LIABILITY', normal_balance: 'CREDIT', description: 'Kewajiban hutang pembelian kredit' },
+  { code: '2-102', name: 'Beban Gaji Terutang', category: 'LIABILITY', normal_balance: 'CREDIT', description: 'Kewajiban upah karyawan terutang' },
+  { code: '3-101', name: 'Modal Pemilik', category: 'EQUITY', normal_balance: 'CREDIT', description: 'Setoran modal usaha awal' },
+  { code: '3-102', name: 'Laba Ditahan', category: 'EQUITY', normal_balance: 'CREDIT', description: 'Akumulasi laba periode lalu' },
+  { code: '3-103', name: 'Prive (Penarikan Pemilik)', category: 'EQUITY', normal_balance: 'DEBIT', description: 'Penarikan dana kas/bank oleh pemilik untuk keperluan pribadi' },
+  { code: '4-101', name: 'Pendapatan Penjualan', category: 'REVENUE', normal_balance: 'CREDIT', description: 'Pendapatan bruto penjualan kasir' },
+  { code: '5-101', name: 'Beban Pokok Penjualan (HPP)', category: 'EXPENSE', normal_balance: 'DEBIT', description: 'HPP penjualan barang' },
+  { code: '5-102', name: 'Beban Gaji & Upah Karyawan', category: 'EXPENSE', normal_balance: 'DEBIT', description: 'Biaya gaji dan upah' },
+  { code: '5-103', name: 'Beban Operasional Toko', category: 'EXPENSE', normal_balance: 'DEBIT', description: 'Pengeluaran operasional kas kecil' },
+  { code: '5-104', name: 'Beban Selisih Stok & Kerusakan', category: 'EXPENSE', normal_balance: 'DEBIT', description: 'Barang rusak / kedaluwarsa' },
+];
+
+// Product master list - ready for real inventory
+const INITIAL_PRODUCTS: Product[] = [
+  { id: 'prd-1', sku: 'SKU-MYS-01', barcode: '8999999010011', name: 'Minyak Goreng Sania 2L', category: 'Sembako', unit: 'pouch', cost_price: 32000, selling_price: 37500, current_stock: 0, min_stock_alert: 10 },
+  { id: 'prd-2', sku: 'SKU-BRS-05', barcode: '8999999010028', name: 'Beras Ramos Super 5Kg', category: 'Sembako', unit: 'karung', cost_price: 64000, selling_price: 74000, current_stock: 0, min_stock_alert: 8 },
+  { id: 'prd-3', sku: 'SKU-GUL-01', barcode: '8999999010035', name: 'Gulaku Premium 1Kg', category: 'Sembako', unit: 'kg', cost_price: 14500, selling_price: 17500, current_stock: 0, min_stock_alert: 15 },
+  { id: 'prd-4', sku: 'SKU-TLL-01', barcode: '8999999010042', name: 'Telur Ayam Ras Fresh 1Kg', category: 'Sembako', unit: 'kg', cost_price: 24000, selling_price: 28000, current_stock: 0, min_stock_alert: 10 },
+  { id: 'prd-5', sku: 'SKU-KOP-01', barcode: '8999999010059', name: 'Kopi Kapal Api Special Mix 20x24g', category: 'Minuman', unit: 'pack', cost_price: 12500, selling_price: 15500, current_stock: 0, min_stock_alert: 10 },
+  { id: 'prd-6', sku: 'SKU-MIE-01', barcode: '8999999010066', name: 'Indomie Goreng Spesial 85g', category: 'Makanan Ringan', unit: 'pcs', cost_price: 2800, selling_price: 3500, current_stock: 0, min_stock_alert: 24 },
+];
+
+function getStored<T>(key: string, defaultVal: T): T {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PREFIX + key);
+    if (!raw) return defaultVal;
+    return JSON.parse(raw);
+  } catch {
+    return defaultVal;
+  }
+}
+
+function setStored<T>(key: string, val: T): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_PREFIX + key, JSON.stringify(val));
+  } catch (err) {
+    console.error('LocalStorage write failed:', err);
+  }
+}
+
+export const mockDatabaseService = {
+  // Current active user
+  getCurrentUser(): User {
+    const defaultUser = INITIAL_USERS[0];
+    return getStored<User>('CURRENT_USER', defaultUser);
+  },
+
+  setCurrentUser(user: User): void {
+    setStored('CURRENT_USER', user);
+  },
+
+  // USERS & ROLE MANAGEMENT (Admin Privilege)
+  getUsers(): User[] {
+    return getStored<User[]>('USERS', INITIAL_USERS);
+  },
+
+  addUser(newUser: Omit<User, 'id'>): User {
+    const users = this.getUsers();
+    const created: User = {
+      ...newUser,
+      id: `usr-${Date.now()}`,
+    };
+    users.push(created);
+    setStored('USERS', users);
+    return created;
+  },
+
+  updateUser(userId: string, data: Partial<User>): User | null {
+    const users = this.getUsers();
+    const idx = users.findIndex((u) => u.id === userId);
+    if (idx === -1) return null;
+    users[idx] = { ...users[idx], ...data };
+    setStored('USERS', users);
+
+    const cur = this.getCurrentUser();
+    if (cur.id === userId) {
+      this.setCurrentUser(users[idx]);
+    }
+    return users[idx];
+  },
+
+  deleteUser(userId: string): { success: boolean; message: string } {
+    const users = this.getUsers();
+    const target = users.find((u) => u.id === userId);
+    if (!target) return { success: false, message: 'Pengguna tidak ditemukan.' };
+    if (target.role === 'owner') return { success: false, message: 'Akun Pemilik (Owner) tidak dapat dihapus.' };
+
+    const filtered = users.filter((u) => u.id !== userId);
+    setStored('USERS', filtered);
+    return { success: true, message: `Akun ${target.name} berhasil dihapus.` };
+  },
+
+  updateUserPin(userId: string, currentPin: string, newPin: string): { success: boolean; message: string } {
+    const users = this.getUsers();
+    const user = users.find((u) => u.id === userId);
+    if (!user) {
+      return { success: false, message: 'Pengguna tidak ditemukan.' };
+    }
+    if (user.pin_code !== currentPin) {
+      return { success: false, message: 'PIN lama Anda tidak cocok!' };
+    }
+    if (newPin.length !== 6 || !/^\d{6}$/.test(newPin)) {
+      return { success: false, message: 'PIN baru harus berupa 6 digit angka!' };
+    }
+
+    user.pin_code = newPin;
+    setStored('USERS', users);
+
+    // Update active currentUser if it's the same user
+    const cur = this.getCurrentUser();
+    if (cur.id === userId) {
+      cur.pin_code = newPin;
+      this.setCurrentUser(cur);
+    }
+
+    // Try async push to backend if available
+    fetch(`http://localhost:3001/api/users/${userId}/pin`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_pin: currentPin, new_pin: newPin }),
+    }).catch(() => {});
+
+    return { success: true, message: 'PIN keamanan berhasil diperbarui!' };
+  },
+
+  // SHIFTS
+  getShifts(): Shift[] {
+    return getStored<Shift[]>('SHIFTS', INITIAL_SHIFTS);
+  },
+
+  // COA
+  getCOA(): ChartOfAccount[] {
+    return getStored<ChartOfAccount[]>('COA', INITIAL_COA);
+  },
+
+  // PRODUCTS
+  getProducts(): Product[] {
+    return getStored<Product[]>('PRODUCTS', INITIAL_PRODUCTS);
+  },
+
+  getProductById(id: string): Product | undefined {
+    return this.getProducts().find((p) => p.id === id);
+  },
+
+  saveProduct(product: Product): void {
+    const products = this.getProducts();
+    const idx = products.findIndex((p) => p.id === product.id);
+    const isNew = idx < 0;
+    if (idx >= 0) {
+      products[idx] = product;
+    } else {
+      products.push(product);
+    }
+    setStored('PRODUCTS', products);
+
+    // Sync with backend API
+    if (isNew) {
+      fetch('http://localhost:3001/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product),
+      }).catch(() => {});
+    } else {
+      fetch(`http://localhost:3001/api/products/${product.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product),
+      }).catch(() => {});
+    }
+  },
+
+  deleteProduct(productId: string): { success: boolean; message: string } {
+    const products = this.getProducts();
+    const filtered = products.filter((p) => p.id !== productId);
+    if (filtered.length === products.length) {
+      return { success: false, message: 'Produk tidak ditemukan.' };
+    }
+    setStored('PRODUCTS', filtered);
+
+    fetch(`http://localhost:3001/api/products/${productId}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+
+    return { success: true, message: 'Produk berhasil dihapus.' };
+  },
+
+  // STOCK MOVEMENTS (Bersih / Kosong di awal, terisi saat ada transaksi nyata)
+  getStockMovements(): StockMovement[] {
+    return getStored<StockMovement[]>('STOCK_MOVEMENTS', []);
+  },
+
+  addStockMovement(sm: StockMovement): void {
+    const movements = this.getStockMovements();
+    movements.unshift(sm);
+    setStored('STOCK_MOVEMENTS', movements);
+  },
+
+  // PURCHASES AND EXPENSES (Bersih / Kosong di awal)
+  getPurchasesAndExpenses(): PurchaseAndExpense[] {
+    return getStored<PurchaseAndExpense[]>('PURCHASES_EXPENSES', []);
+  },
+
+  createPurchase(purchase: Omit<PurchaseAndExpense, 'id' | 'created_at' | 'status'>): PurchaseAndExpense {
+    const list = this.getPurchasesAndExpenses();
+    const id = `tx-pur-${Date.now()}`;
+    const newRecord: PurchaseAndExpense = {
+      ...purchase,
+      id,
+      status: 'PENDING',
+      created_at: new Date().toISOString(),
+    };
+
+    // 1. Immediately increase product current_stock and recalculate moving average HPP
+    const products = this.getProducts();
+    if (purchase.items && purchase.items.length > 0) {
+      for (const item of purchase.items) {
+        const prod = products.find((p) => p.id === item.product_id);
+        if (prod) {
+          const newHpp = calculateMovingAverageHPP(prod.current_stock, prod.cost_price, item.quantity, item.unit_cost);
+          prod.cost_price = newHpp;
+          prod.current_stock += item.quantity;
+
+          this.addStockMovement({
+            id: `sm-${Date.now()}-${item.product_id}`,
+            product_id: item.product_id,
+            product_name: prod.name,
+            movement_type: 'IN_PURCHASE',
+            quantity: item.quantity,
+            cost_at_time: item.unit_cost,
+            reference_id: purchase.invoice_number,
+            reason: `Penerimaan Pembelian ${purchase.invoice_number} (${purchase.supplier_name})`,
+            performed_by: purchase.creator_name || 'Admin',
+            created_at: new Date().toISOString(),
+          });
+        }
+      }
+      setStored('PRODUCTS', products);
+    }
+
+    // 2. Generate PENDING General Ledger Double-Entry
+    const journals = generatePurchaseJournals({
+      transactionId: id,
+      invoiceNumber: purchase.invoice_number,
+      totalAmount: purchase.total_amount,
+      paymentMethod: purchase.payment_method,
+      status: 'PENDING',
+      userId: purchase.created_by,
+      supplierName: purchase.supplier_name,
+    });
+    this.addJournals(journals);
+
+    list.unshift(newRecord);
+    setStored('PURCHASES_EXPENSES', list);
+    return newRecord;
+  },
+
+  createExpense(expense: Omit<PurchaseAndExpense, 'id' | 'created_at' | 'status'>): PurchaseAndExpense {
+    const list = this.getPurchasesAndExpenses();
+    const id = `tx-exp-${Date.now()}`;
+    const newRecord: PurchaseAndExpense = {
+      ...expense,
+      id,
+      status: 'PENDING',
+      created_at: new Date().toISOString(),
+    };
+
+    // Auto-journal in PENDING status
+    const journals = generateExpenseJournals({
+      transactionId: id,
+      invoiceNumber: expense.invoice_number,
+      category: expense.expense_category || 'Operasional',
+      totalAmount: expense.total_amount,
+      paymentMethod: expense.payment_method,
+      status: 'PENDING',
+      userId: expense.created_by,
+      notes: expense.notes,
+    });
+    this.addJournals(journals);
+
+    list.unshift(newRecord);
+    setStored('PURCHASES_EXPENSES', list);
+    return newRecord;
+  },
+
+  // Stock Adjustment for Damaged/Expired Goods
+  createStockAdjustment(params: {
+    productId: string;
+    quantity: number;
+    reason: string;
+    user: User;
+  }): void {
+    const products = this.getProducts();
+    const product = products.find((p) => p.id === params.productId);
+    if (!product) throw new Error('Produk tidak ditemukan');
+
+    const lossValuation = params.quantity * product.cost_price;
+    product.current_stock = Math.max(0, product.current_stock - params.quantity);
+    setStored('PRODUCTS', products);
+
+    const refNumber = `ADJ-DMG-${Date.now().toString().slice(-6)}`;
+    const adjId = `adj-${Date.now()}`;
+
+    // Log stock movement
+    this.addStockMovement({
+      id: `sm-${adjId}`,
+      product_id: product.id,
+      product_name: product.name,
+      movement_type: 'OUT_DAMAGED',
+      quantity: -params.quantity,
+      cost_at_time: product.cost_price,
+      reference_id: refNumber,
+      reason: params.reason,
+      performed_by: params.user.name,
+      created_at: new Date().toISOString(),
+    });
+
+    // Generate Double Entry: Debit 5-104 Beban Selisih Stok, Credit 1-104 Persediaan
+    const journals = generateStockAdjustmentJournals({
+      adjustmentId: adjId,
+      refNumber,
+      totalLossValuation: lossValuation,
+      productName: product.name,
+      userId: params.user.id,
+      reason: params.reason,
+    });
+    this.addJournals(journals);
+  },
+
+  // Approve Transaction in Accountant Queue
+  approveTransaction(transactionId: string, approver: User): void {
+    const list = this.getPurchasesAndExpenses();
+    const tx = list.find((t) => t.id === transactionId);
+    if (!tx) return;
+
+    tx.status = 'APPROVED';
+    tx.approved_by = approver.id;
+    tx.approved_at = new Date().toISOString();
+    setStored('PURCHASES_EXPENSES', list);
+
+    // Update journal entries to APPROVED
+    const journals = this.getJournals();
+    for (const j of journals) {
+      if (j.source_document_id === transactionId) {
+        j.status = 'APPROVED';
+      }
+    }
+    setStored('JOURNALS', journals);
+  },
+
+  // Reject Transaction with rollback if Purchase
+  rejectTransaction(transactionId: string, approver: User, reason: string): void {
+    const list = this.getPurchasesAndExpenses();
+    const tx = list.find((t) => t.id === transactionId);
+    if (!tx) return;
+
+    tx.status = 'REJECTED';
+    tx.approved_by = approver.id;
+    tx.approved_at = new Date().toISOString();
+    tx.rejected_reason = reason;
+    setStored('PURCHASES_EXPENSES', list);
+
+    // If purchase, automatically roll back stock
+    if (tx.transaction_type === 'PURCHASE' && tx.items) {
+      const products = this.getProducts();
+      for (const item of tx.items) {
+        const prod = products.find((p) => p.id === item.product_id);
+        if (prod) {
+          prod.current_stock = Math.max(0, prod.current_stock - item.quantity);
+          this.addStockMovement({
+            id: `sm-rollback-${Date.now()}-${item.product_id}`,
+            product_id: item.product_id,
+            product_name: prod.name,
+            movement_type: 'ADJUSTMENT',
+            quantity: -item.quantity,
+            cost_at_time: item.unit_cost,
+            reference_id: tx.invoice_number,
+            reason: `ROLLBACK PEMBELIAN REJECTED: ${reason}`,
+            performed_by: approver.name,
+            created_at: new Date().toISOString(),
+          });
+        }
+      }
+      setStored('PRODUCTS', products);
+    }
+
+    // Set Journals to REJECTED
+    const journals = this.getJournals();
+    for (const j of journals) {
+      if (j.source_document_id === transactionId) {
+        j.status = 'REJECTED';
+      }
+    }
+    setStored('JOURNALS', journals);
+  },
+
+  // Pay Supplier Debt
+  paySupplierDebt(purchaseId: string, paymentAmount: number, user: User): void {
+    const list = this.getPurchasesAndExpenses();
+    const tx = list.find((t) => t.id === purchaseId);
+    if (!tx) return;
+
+    const payRef = `PAY-DEBT-${Date.now().toString().slice(-6)}`;
+    const date = new Date().toISOString();
+
+    // Journal: Debit 2-101 Utang Supplier, Credit 1-102 Bank
+    const journals: JournalEntry[] = [
+      {
+        id: `gl-pay-${purchaseId}-dr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'PURCHASE',
+        source_document_id: purchaseId,
+        account_code: '2-101',
+        account_name: COA_MAP['2-101'],
+        debit: paymentAmount,
+        credit: 0,
+        description: `Pelunasan Utang Pemasok Faktur #${tx.invoice_number} (${tx.supplier_name})`,
+        status: 'APPROVED',
+        created_by: user.id,
+      },
+      {
+        id: `gl-pay-${purchaseId}-cr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'PURCHASE',
+        source_document_id: purchaseId,
+        account_code: '1-102',
+        account_name: COA_MAP['1-102'],
+        debit: 0,
+        credit: paymentAmount,
+        description: `Transfer Bank Pelunasan Utang #${tx.invoice_number}`,
+        status: 'APPROVED',
+        created_by: user.id,
+      },
+    ];
+    this.addJournals(journals);
+  },
+
+  // SALES (Bersih / Kosong di awal)
+  getSales(): Sale[] {
+    return getStored<Sale[]>('SALES', []);
+  },
+
+  createSale(params: {
+    items: { product: Product; quantity: number }[];
+    paymentMethod: 'CASH' | 'QRIS' | 'CREDIT';
+    paidAmount: number;
+    user: User;
+    customerName?: string;
+    customerPhone?: string;
+    customerAddress?: string;
+    dueDate?: string;
+    notes?: string;
+  }): Sale {
+    const subtotal = params.items.reduce((acc, curr) => acc + curr.product.selling_price * curr.quantity, 0);
+    const totalCogs = params.items.reduce((acc, curr) => acc + curr.product.cost_price * curr.quantity, 0);
+    const grandTotal = subtotal;
+    const change = Math.max(0, params.paidAmount - grandTotal);
+    const receiptNumber = `TRX-${Date.now().toString().slice(-8)}`;
+    const saleId = `sale-${Date.now()}`;
+
+    // Deduct stock and record stock movements
+    const products = this.getProducts();
+    for (const item of params.items) {
+      const prod = products.find((p) => p.id === item.product.id);
+      if (prod) {
+        prod.current_stock = Math.max(0, prod.current_stock - item.quantity);
+        this.addStockMovement({
+          id: `sm-sale-${Date.now()}-${prod.id}`,
+          product_id: prod.id,
+          product_name: prod.name,
+          movement_type: 'OUT_SALE',
+          quantity: -item.quantity,
+          cost_at_time: prod.cost_price,
+          reference_id: receiptNumber,
+          reason: `Penjualan Kasir POS #${receiptNumber}`,
+          performed_by: params.user.name,
+          created_at: new Date().toISOString(),
+        });
+      }
+    }
+    setStored('PRODUCTS', products);
+
+    const saleRecord: Sale = {
+      id: saleId,
+      receipt_number: receiptNumber,
+      payment_method: params.paymentMethod,
+      payment_status: params.paymentMethod === 'CREDIT' ? 'UNPAID' : 'PAID',
+      due_date: (params as any).dueDate || (params.paymentMethod === 'CREDIT' ? '2026-12-15' : undefined),
+      customer_name: (params as any).customerName || 'Pelanggan Umum',
+      customer_phone: (params as any).customerPhone || '-',
+      customer_address: (params as any).customerAddress || 'Banjarnegara',
+      subtotal_amount: subtotal,
+      discount_amount: 0,
+      grand_total: grandTotal,
+      paid_amount: params.paidAmount,
+      change_amount: change,
+      total_cogs: totalCogs,
+      items: params.items.map((i) => ({
+        id: `si-${Date.now()}-${i.product.id}`,
+        product_id: i.product.id,
+        product_name: i.product.name,
+        quantity: i.quantity,
+        unit_price: i.product.selling_price,
+        unit_cogs: i.product.cost_price,
+        subtotal: i.product.selling_price * i.quantity,
+      })),
+      cashier_id: params.user.id,
+      cashier_name: params.user.name,
+      notes: (params as any).notes,
+      created_at: new Date().toISOString(),
+    };
+
+    const sales = this.getSales();
+    sales.unshift(saleRecord);
+    setStored('SALES', sales);
+
+    // Auto-journal POS sale (APPROVED instantly)
+    const journals = generateSaleJournals({
+      saleId,
+      receiptNumber,
+      grandTotal,
+      totalCogs,
+      paymentMethod: params.paymentMethod,
+      userId: params.user.id,
+    });
+    this.addJournals(journals);
+
+    return saleRecord;
+  },
+
+  updateSalePaymentStatus(saleId: string, status: 'PAID' | 'UNPAID'): void {
+    const sales = this.getSales();
+    const s = sales.find((x) => x.id === saleId);
+    if (s) {
+      s.payment_status = status;
+      if (status === 'PAID') {
+        s.paid_amount = s.grand_total;
+      }
+      setStored('SALES', sales);
+    }
+  },
+
+  // DELIVERY ORDERS (Surat Jalan Pengiriman)
+  getDeliveryOrders(): DeliveryOrder[] {
+    return getStored<DeliveryOrder[]>('DELIVERY_ORDERS', []);
+  },
+
+  createDeliveryOrder(params: {
+    saleId?: string;
+    saleReceiptNumber?: string;
+    customerName: string;
+    customerPhone?: string;
+    shippingAddress: string;
+    driverName?: string;
+    vehicleNumber?: string;
+    deliveryDate: string;
+    items: {
+      product_id: string;
+      product_name: string;
+      quantity: number;
+      unit: string;
+      notes?: string;
+    }[];
+    notes?: string;
+    isStandalone?: boolean;
+  }): DeliveryOrder {
+    const doNumber = `SJ-SCS-${Date.now().toString().slice(-6)}`;
+    const newDO: DeliveryOrder = {
+      id: `do-${Date.now()}`,
+      do_number: doNumber,
+      sale_id: params.saleId || `PENDING-NOTA-${Date.now().toString().slice(-4)}`,
+      sale_receipt_number: params.saleReceiptNumber || 'SJ-AWAL (Belum Ada Nota)',
+      customer_name: params.customerName,
+      customer_phone: params.customerPhone,
+      shipping_address: params.shippingAddress,
+      driver_name: params.driverName || 'Sopir SCS / Ekspedisi',
+      vehicle_number: params.vehicleNumber || 'R-XXXX-XX',
+      delivery_date: params.deliveryDate,
+      status: 'SHIPPED',
+      is_standalone: params.isStandalone ?? (!params.saleId),
+      revision_count: 0,
+      items: params.items,
+      notes: params.notes,
+      created_at: new Date().toISOString(),
+    };
+
+    const dos = this.getDeliveryOrders();
+    dos.unshift(newDO);
+    setStored('DELIVERY_ORDERS', dos);
+    return newDO;
+  },
+
+  updateDeliveryOrder(doNumber: string, updateData: {
+    customerName?: string;
+    customerPhone?: string;
+    shippingAddress?: string;
+    driverName?: string;
+    vehicleNumber?: string;
+    deliveryDate?: string;
+    status?: 'PENDING' | 'SHIPPED' | 'DELIVERED';
+    notes?: string;
+    items?: {
+      product_id: string;
+      product_name: string;
+      quantity: number;
+      unit: string;
+      notes?: string;
+    }[];
+  }): DeliveryOrder | null {
+    const dos = this.getDeliveryOrders();
+    const index = dos.findIndex(
+      (x) => x.do_number.trim().toLowerCase() === doNumber.trim().toLowerCase()
+    );
+    if (index === -1) return null;
+
+    const existing = dos[index];
+    const updated: DeliveryOrder = {
+      ...existing,
+      customer_name: updateData.customerName ?? existing.customer_name,
+      customer_phone: updateData.customerPhone ?? existing.customer_phone,
+      shipping_address: updateData.shippingAddress ?? existing.shipping_address,
+      driver_name: updateData.driverName ?? existing.driver_name,
+      vehicle_number: updateData.vehicleNumber ?? existing.vehicle_number,
+      delivery_date: updateData.deliveryDate ?? existing.delivery_date,
+      status: updateData.status ?? existing.status,
+      notes: updateData.notes ?? existing.notes,
+      items: updateData.items ?? existing.items,
+      revision_count: (existing.revision_count || 0) + 1,
+      revised_at: new Date().toISOString(),
+    };
+
+    dos[index] = updated;
+    setStored('DELIVERY_ORDERS', dos);
+    return updated;
+  },
+
+  updateDeliveryOrderStatus(doId: string, status: 'PENDING' | 'SHIPPED' | 'DELIVERED'): void {
+    const dos = this.getDeliveryOrders();
+    const d = dos.find((x) => x.id === doId);
+    if (d) {
+      d.status = status;
+      setStored('DELIVERY_ORDERS', dos);
+    }
+  },
+
+  // ATTENDANCES (Bersih / Kosong di awal)
+  getAttendances(): Attendance[] {
+    return getStored<Attendance[]>('ATTENDANCES', []);
+  },
+
+  recordAttendanceClockIn(params: {
+    user: User;
+    shift: Shift;
+    photoUrl: string;
+  }): Attendance {
+    const attendances = this.getAttendances();
+    const today = new Date().toISOString().split('T')[0];
+    const timeNow = new Date().toTimeString().split(' ')[0];
+
+    const evaluation = evaluateAttendanceStatus(timeNow, params.shift, params.user.daily_wage, params.user.late_penalty_hourly);
+
+    const record: Attendance = {
+      id: `att-${Date.now()}`,
+      user_id: params.user.id,
+      user_name: params.user.name,
+      shift_id: params.shift.id,
+      shift_name: params.shift.shift_name,
+      date: today,
+      clock_in_time: timeNow,
+      status: evaluation.status,
+      late_minutes: evaluation.lateMinutes,
+      calculated_wage: evaluation.calculatedWage,
+      photo_in_url: params.photoUrl,
+      is_paid: false,
+      created_at: new Date().toISOString(),
+    };
+
+    attendances.unshift(record);
+    setStored('ATTENDANCES', attendances);
+    return record;
+  },
+
+  recordAttendanceClockOut(attendanceId: string, photoOutUrl: string): void {
+    const attendances = this.getAttendances();
+    const item = attendances.find((a) => a.id === attendanceId);
+    if (item) {
+      item.clock_out_time = new Date().toTimeString().split(' ')[0];
+      item.photo_out_url = photoOutUrl;
+      setStored('ATTENDANCES', attendances);
+    }
+  },
+
+  // PAYROLL (Bersih / Kosong di awal)
+  getPayrollSlips(): PayrollSlip[] {
+    return getStored<PayrollSlip[]>('PAYROLL_SLIPS', []);
+  },
+
+  generateAndPayPayroll(currentPeriod: string, accountant: User): { count: number; totalPaid: number } {
+    const attendances = this.getAttendances();
+    const unpaid = attendances.filter((a) => !a.is_paid);
+    if (unpaid.length === 0) return { count: 0, totalPaid: 0 };
+
+    const users = this.getUsers();
+    const payrollSlips: PayrollSlip[] = this.getPayrollSlips();
+    let totalPaid = 0;
+
+    const byUser: Record<string, Attendance[]> = {};
+    for (const att of unpaid) {
+      if (!byUser[att.user_id]) byUser[att.user_id] = [];
+      byUser[att.user_id].push(att);
+    }
+
+    const payRef = `PAYROLL-${Date.now().toString().slice(-6)}`;
+    const date = new Date().toISOString();
+
+    for (const [userId, attList] of Object.entries(byUser)) {
+      const user = users.find((u) => u.id === userId);
+      if (!user) continue;
+
+      const baseWages = attList.length * user.daily_wage;
+      const netPayout = attList.reduce((acc, curr) => acc + curr.calculated_wage, 0);
+      const deductions = Math.max(0, baseWages - netPayout);
+      const lateDays = attList.filter((a) => a.status === 'LATE').length;
+      const lateMinutes = attList.reduce((acc, curr) => acc + curr.late_minutes, 0);
+
+      const slip: PayrollSlip = {
+        id: `slip-${Date.now()}-${userId}`,
+        period: currentPeriod,
+        user_id: user.id,
+        user_name: user.name,
+        role: user.role,
+        total_days_worked: attList.length,
+        total_late_days: lateDays,
+        total_late_minutes: lateMinutes,
+        base_wages: baseWages,
+        deductions,
+        net_payout: netPayout,
+        payment_date: date,
+        attendance_ids: attList.map((a) => a.id),
+      };
+      payrollSlips.unshift(slip);
+      totalPaid += netPayout;
+
+      for (const a of attList) {
+        a.is_paid = true;
+        a.payroll_reference_id = slip.id;
+      }
+    }
+
+    setStored('ATTENDANCES', attendances);
+    setStored('PAYROLL_SLIPS', payrollSlips);
+
+    const journals: JournalEntry[] = [
+      {
+        id: `gl-${payRef}-dr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'PAYROLL',
+        source_document_id: payRef,
+        account_code: '5-102',
+        account_name: COA_MAP['5-102'],
+        debit: totalPaid,
+        credit: 0,
+        description: `Pembayaran Gaji Karyawan Periode ${currentPeriod} (${unpaid.length} Kehadiran)`,
+        status: 'APPROVED',
+        created_by: accountant.id,
+      },
+      {
+        id: `gl-${payRef}-cr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'PAYROLL',
+        source_document_id: payRef,
+        account_code: '1-102',
+        account_name: COA_MAP['1-102'],
+        debit: 0,
+        credit: totalPaid,
+        description: `Transfer Bank Pembayaran Gaji Karyawan #${payRef}`,
+        status: 'APPROVED',
+        created_by: accountant.id,
+      },
+    ];
+    this.addJournals(journals);
+
+    return { count: Object.keys(byUser).length, totalPaid };
+  },
+
+  // GENERAL LEDGER (Bersih / Kosong di awal, akan terisi otomatis saat transaksi berjalan)
+  getJournals(): JournalEntry[] {
+    return getStored<JournalEntry[]>('JOURNALS', []);
+  },
+
+  addJournals(entries: JournalEntry[]): void {
+    const list = this.getJournals();
+    list.unshift(...entries);
+    setStored('JOURNALS', list);
+  },
+
+  // Bersihkan semua transaksi ke kondisi awal toko
+  resetToDefaults(): void {
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'PRODUCTS');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'STOCK_MOVEMENTS');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'PURCHASES_EXPENSES');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'SALES');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'ATTENDANCES');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'PAYROLL_SLIPS');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'JOURNALS');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'CURRENT_USER');
+  },
+
+  // Sinkronisasi otomatis dengan Database MySQL Server
+  async syncWithDatabase(): Promise<boolean> {
+    try {
+      const health = await apiClient.getHealth();
+      if (!health || health.status !== 'connected') {
+        return false;
+      }
+
+      const [dbUsers, dbProducts, dbTx, dbAtt] = await Promise.all([
+        apiClient.getUsers(),
+        apiClient.getProducts(),
+        apiClient.getPurchasesAndExpenses(),
+        apiClient.getAttendances(),
+      ]);
+
+      if (Array.isArray(dbUsers) && dbUsers.length > 0) {
+        setStored('USERS', dbUsers);
+      }
+      if (Array.isArray(dbProducts)) {
+        setStored('PRODUCTS', dbProducts);
+      }
+      if (Array.isArray(dbTx)) {
+        setStored('PURCHASES_EXPENSES', dbTx);
+      }
+      if (Array.isArray(dbAtt)) {
+        setStored('ATTENDANCES', dbAtt);
+      }
+      return true;
+    } catch (err) {
+      console.warn('Sync with MySQL server failed or server offline, using local state:', err);
+      return false;
+    }
+  },
+};

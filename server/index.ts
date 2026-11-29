@@ -1,0 +1,678 @@
+import express from 'express';
+import cors from 'cors';
+import mysql from 'mysql2/promise';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const app = express();
+const port = Number(process.env.SERVER_PORT) || 3001;
+
+// Database Pool Connection to SIMAK
+export const pool = mysql.createPool({
+  host: process.env.DB_HOST || '127.0.0.1',
+  port: Number(process.env.DB_PORT) || 3306,
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD || '',
+  database: process.env.DB_NAME || 'SIMAK',
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0,
+});
+
+app.use(cors());
+// Set body limit higher for WebP live image payloads
+app.use(express.json({ limit: '20mb' }));
+app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+// Health Check & DB Connection status
+app.get('/api/health', async (req, res) => {
+  try {
+    const [rows]: any = await pool.query('SELECT 1 + 1 AS solution;');
+    res.json({
+      status: 'connected',
+      database: process.env.DB_NAME || 'SIMAK',
+      time: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ status: 'error', error: err.message });
+  }
+});
+
+// 1. USERS & SHIFTS
+app.get('/api/users', async (req, res) => {
+  try {
+    const [users]: any = await pool.query('SELECT * FROM users WHERE is_active = 1;');
+    res.json(users);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/users/:id/pin', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { current_pin, new_pin } = req.body;
+    if (!new_pin || new_pin.length !== 6) {
+      return res.status(400).json({ error: 'PIN baru harus 6 digit angka.' });
+    }
+
+    const [rows]: any = await pool.query('SELECT pin_code FROM users WHERE id = ?;', [id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'User tidak ditemukan.' });
+    }
+    if (rows[0].pin_code !== current_pin) {
+      return res.status(400).json({ error: 'PIN lama tidak cocok.' });
+    }
+
+    await pool.query('UPDATE users SET pin_code = ? WHERE id = ?;', [new_pin, id]);
+    res.json({ success: true, message: 'PIN berhasil diupdate.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/shifts', async (req, res) => {
+  try {
+    const [shifts]: any = await pool.query('SELECT * FROM shifts;');
+    res.json(shifts);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. CHART OF ACCOUNTS
+app.get('/api/coa', async (req, res) => {
+  try {
+    const [coa]: any = await pool.query('SELECT * FROM chart_of_accounts;');
+    res.json(coa);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. PRODUCTS
+app.get('/api/products', async (req, res) => {
+  try {
+    const [products]: any = await pool.query('SELECT * FROM products ORDER BY name ASC;');
+    res.json(products);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/products', async (req, res) => {
+  try {
+    const { id, sku, barcode, name, category, unit, cost_price, selling_price, current_stock, min_stock_alert } = req.body;
+    const prodId = id || `prd-${Date.now()}`;
+    await pool.query(
+      `INSERT INTO products (id, sku, barcode, name, category, unit, cost_price, selling_price, current_stock, min_stock_alert)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [prodId, sku, barcode || prodId, name, category, unit, cost_price || 0, selling_price || 0, current_stock || 0, min_stock_alert || 5]
+    );
+    res.json({ success: true, id: prodId, message: 'Produk berhasil ditambahkan' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/products/:id', async (req, res) => {
+  try {
+    const { sku, barcode, name, category, unit, cost_price, selling_price, current_stock, min_stock_alert } = req.body;
+    await pool.query(
+      `UPDATE products 
+       SET sku = ?, barcode = ?, name = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?, current_stock = ?, min_stock_alert = ?
+       WHERE id = ?`,
+      [sku, barcode, name, category, unit, cost_price, selling_price, current_stock, min_stock_alert, req.params.id]
+    );
+    res.json({ success: true, message: 'Produk berhasil diperbarui' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/products/:id', async (req, res) => {
+  try {
+    await pool.query('DELETE FROM products WHERE id = ?', [req.params.id]);
+    res.json({ success: true, message: 'Produk berhasil dihapus' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. STOCK MOVEMENTS
+app.get('/api/stock-movements', async (req, res) => {
+  try {
+    const [movements]: any = await pool.query(
+      `SELECT sm.*, p.name AS product_name 
+       FROM stock_movements sm
+       LEFT JOIN products p ON sm.product_id = p.id
+       ORDER BY sm.created_at DESC;`
+    );
+    res.json(movements);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. PURCHASES AND EXPENSES
+app.get('/api/purchases-expenses', async (req, res) => {
+  try {
+    const [list]: any = await pool.query(
+      `SELECT pe.*, u.name AS creator_name 
+       FROM purchases_and_expenses pe
+       LEFT JOIN users u ON pe.created_by = u.id
+       ORDER BY pe.created_at DESC;`
+    );
+
+    // Fetch line items for each purchase
+    for (const item of list) {
+      if (item.transaction_type === 'PURCHASE') {
+        const [items]: any = await pool.query(
+          `SELECT pi.*, p.name AS product_name
+           FROM purchase_items pi
+           LEFT JOIN products p ON pi.product_id = p.id
+           WHERE pi.purchase_id = ?`,
+          [item.id]
+        );
+        item.items = items;
+      }
+    }
+
+    res.json(list);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST Purchase
+app.post('/api/purchases', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const {
+      invoice_number,
+      supplier_name,
+      payment_method,
+      due_date,
+      total_amount,
+      receipt_image_url,
+      goods_image_url,
+      notes,
+      items,
+      created_by,
+      creator_name,
+    } = req.body;
+
+    const purchaseId = `tx-pur-${Date.now()}`;
+
+    await conn.query(
+      `INSERT INTO purchases_and_expenses 
+       (id, transaction_type, invoice_number, supplier_name, payment_method, due_date, total_amount, status, receipt_image_url, goods_image_url, notes, created_by)
+       VALUES (?, 'PURCHASE', ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+      [
+        purchaseId,
+        invoice_number,
+        supplier_name,
+        payment_method,
+        due_date || null,
+        total_amount,
+        receipt_image_url,
+        goods_image_url,
+        notes || null,
+        created_by,
+      ]
+    );
+
+    // Insert purchase items & update product stock + HPP
+    if (items && items.length > 0) {
+      for (const item of items) {
+        const itemId = `pi-${Date.now()}-${item.product_id}`;
+        await conn.query(
+          `INSERT INTO purchase_items (id, purchase_id, product_id, quantity, unit_cost, subtotal)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [itemId, purchaseId, item.product_id, item.quantity, item.unit_cost, item.subtotal]
+        );
+
+        // Fetch current product to calculate moving average HPP
+        const [prods]: any = await conn.query('SELECT * FROM products WHERE id = ?', [item.product_id]);
+        if (prods.length > 0) {
+          const prod = prods[0];
+          const currentStock = prod.current_stock;
+          const currentCost = Number(prod.cost_price);
+          const inQty = item.quantity;
+          const inCost = Number(item.unit_cost);
+
+          const totalStock = Math.max(0, currentStock) + inQty;
+          const newHpp =
+            totalStock === 0
+              ? inCost
+              : Math.round((Math.max(0, currentStock) * currentCost + inQty * inCost) / totalStock);
+
+          await conn.query(
+            `UPDATE products SET current_stock = current_stock + ?, cost_price = ? WHERE id = ?`,
+            [inQty, newHpp, item.product_id]
+          );
+
+          // Record stock movement
+          const smId = `sm-${Date.now()}-${item.product_id}`;
+          await conn.query(
+            `INSERT INTO stock_movements (id, product_id, movement_type, quantity, cost_at_time, reference_id, reason, performed_by)
+             VALUES (?, ?, 'IN_PURCHASE', ?, ?, ?, ?, ?)`,
+            [
+              smId,
+              item.product_id,
+              inQty,
+              inCost,
+              invoice_number,
+              `Penerimaan Pembelian ${invoice_number} (${supplier_name})`,
+              created_by,
+            ]
+          );
+        }
+      }
+    }
+
+    // Insert PENDING Double Entry GL Journals
+    const creditAccount = payment_method === 'CASH' ? '1-101' : payment_method === 'BANK' ? '1-102' : '2-101';
+    const desc = `Pembelian Barang Dagang ${invoice_number} (${supplier_name || 'Pemasok'})`;
+
+    await conn.query(
+      `INSERT INTO general_ledger 
+       (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'PURCHASE', ?, '1-104', ?, 0, ?, 'PENDING', ?)`,
+      [`gl-${purchaseId}-dr`, invoice_number, purchaseId, total_amount, desc, created_by]
+    );
+
+    await conn.query(
+      `INSERT INTO general_ledger 
+       (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'PURCHASE', ?, ?, 0, ?, ?, 'PENDING', ?)`,
+      [`gl-${purchaseId}-cr`, invoice_number, purchaseId, creditAccount, total_amount, desc, created_by]
+    );
+
+    await conn.commit();
+    res.json({ id: purchaseId, status: 'PENDING', message: 'Pembelian berhasil dicatat ke MySQL' });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// POST Expense
+app.post('/api/expenses', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const {
+      invoice_number,
+      payment_method,
+      total_amount,
+      receipt_image_url,
+      expense_category,
+      notes,
+      created_by,
+    } = req.body;
+
+    const expenseId = `tx-exp-${Date.now()}`;
+
+    await conn.query(
+      `INSERT INTO purchases_and_expenses 
+       (id, transaction_type, invoice_number, payment_method, total_amount, status, receipt_image_url, expense_category, notes, created_by)
+       VALUES (?, 'EXPENSE', ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+      [
+        expenseId,
+        invoice_number,
+        payment_method,
+        total_amount,
+        receipt_image_url,
+        expense_category,
+        notes || null,
+        created_by,
+      ]
+    );
+
+    const creditAccount = payment_method === 'BANK' ? '1-102' : '1-101';
+    const desc = `Beban Operasional: ${expense_category} (${notes || 'Pengeluaran Kas Laci'})`;
+
+    await conn.query(
+      `INSERT INTO general_ledger 
+       (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'EXPENSE', ?, '5-103', ?, 0, ?, 'PENDING', ?)`,
+      [`gl-${expenseId}-dr`, invoice_number, expenseId, total_amount, desc, created_by]
+    );
+
+    await conn.query(
+      `INSERT INTO general_ledger 
+       (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'EXPENSE', ?, ?, 0, ?, ?, 'PENDING', ?)`,
+      [`gl-${expenseId}-cr`, invoice_number, expenseId, creditAccount, total_amount, desc, created_by]
+    );
+
+    await conn.commit();
+    res.json({ id: expenseId, status: 'PENDING', message: 'Beban operasional berhasil dicatat ke MySQL' });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// POST Approve Transaction
+app.post('/api/transactions/:id/approve', async (req, res) => {
+  const { approver_id } = req.body;
+  const txId = req.params.id;
+  try {
+    await pool.query(
+      `UPDATE purchases_and_expenses 
+       SET status = 'APPROVED', approved_by = ?, approved_at = NOW() 
+       WHERE id = ?`,
+      [approver_id, txId]
+    );
+    await pool.query(
+      `UPDATE general_ledger SET status = 'APPROVED' WHERE source_document_id = ?`,
+      [txId]
+    );
+    res.json({ success: true, message: 'Transaksi berhasil disetujui (APPROVED)' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST Reject Transaction (with stock rollback)
+app.post('/api/transactions/:id/reject', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { approver_id, reason, approver_name } = req.body;
+    const txId = req.params.id;
+
+    // Fetch transaction
+    const [txs]: any = await conn.query('SELECT * FROM purchases_and_expenses WHERE id = ?', [txId]);
+    if (txs.length === 0) throw new Error('Transaksi tidak ditemukan');
+    const tx = txs[0];
+
+    await conn.query(
+      `UPDATE purchases_and_expenses 
+       SET status = 'REJECTED', approved_by = ?, approved_at = NOW(), rejected_reason = ? 
+       WHERE id = ?`,
+      [approver_id, reason, txId]
+    );
+
+    await conn.query(
+      `UPDATE general_ledger SET status = 'REJECTED' WHERE source_document_id = ?`,
+      [txId]
+    );
+
+    // Rollback stock if purchase
+    if (tx.transaction_type === 'PURCHASE') {
+      const [items]: any = await conn.query('SELECT * FROM purchase_items WHERE purchase_id = ?', [txId]);
+      for (const item of items) {
+        await conn.query(
+          `UPDATE products SET current_stock = GREATEST(0, current_stock - ?) WHERE id = ?`,
+          [item.quantity, item.product_id]
+        );
+
+        await conn.query(
+          `INSERT INTO stock_movements (id, product_id, movement_type, quantity, cost_at_time, reference_id, reason, performed_by)
+           VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?, ?)`,
+          [
+            `sm-rb-${Date.now()}-${item.product_id}`,
+            item.product_id,
+            -item.quantity,
+            item.unit_cost,
+            tx.invoice_number,
+            `ROLLBACK PEMBELIAN REJECTED: ${reason}`,
+            approver_id,
+          ]
+        );
+      }
+    }
+
+    await conn.commit();
+    res.json({ success: true, message: 'Transaksi ditolak dan stok berhasil di-rollback' });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 6. SALES (POS)
+app.get('/api/sales', async (req, res) => {
+  try {
+    const [sales]: any = await pool.query(
+      `SELECT s.*, u.name AS cashier_name 
+       FROM sales s 
+       LEFT JOIN users u ON s.cashier_id = u.id 
+       ORDER BY s.created_at DESC;`
+    );
+
+    for (const sale of sales) {
+      const [items]: any = await pool.query(
+        `SELECT si.*, p.name AS product_name 
+         FROM sale_items si 
+         LEFT JOIN products p ON si.product_id = p.id 
+         WHERE si.sale_id = ?`,
+        [sale.id]
+      );
+      sale.items = items;
+    }
+
+    res.json(sales);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/sales', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { items, paymentMethod, paidAmount, user } = req.body;
+
+    const subtotal = items.reduce((acc: number, curr: any) => acc + curr.product.selling_price * curr.quantity, 0);
+    const totalCogs = items.reduce((acc: number, curr: any) => acc + curr.product.cost_price * curr.quantity, 0);
+    const grandTotal = subtotal;
+    const change = Math.max(0, paidAmount - grandTotal);
+    const receiptNumber = `TRX-${Date.now().toString().slice(-8)}`;
+    const saleId = `sale-${Date.now()}`;
+
+    // Insert sale
+    await conn.query(
+      `INSERT INTO sales 
+       (id, receipt_number, payment_method, subtotal_amount, discount_amount, grand_total, paid_amount, change_amount, total_cogs, cashier_id)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      [saleId, receiptNumber, paymentMethod, subtotal, grandTotal, paidAmount, change, totalCogs, user.id]
+    );
+
+    // Insert sale items & deduct stock
+    for (const i of items) {
+      const saleItemId = `si-${Date.now()}-${i.product.id}`;
+      await conn.query(
+        `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price, unit_cogs, subtotal)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          saleItemId,
+          saleId,
+          i.product.id,
+          i.quantity,
+          i.product.selling_price,
+          i.product.cost_price,
+          i.product.selling_price * i.quantity,
+        ]
+      );
+
+      await conn.query(`UPDATE products SET current_stock = GREATEST(0, current_stock - ?) WHERE id = ?`, [
+        i.quantity,
+        i.product.id,
+      ]);
+
+      await conn.query(
+        `INSERT INTO stock_movements (id, product_id, movement_type, quantity, cost_at_time, reference_id, reason, performed_by)
+         VALUES (?, ?, 'OUT_SALE', ?, ?, ?, ?, ?)`,
+        [
+          `sm-sale-${Date.now()}-${i.product.id}`,
+          i.product.id,
+          -i.quantity,
+          i.product.cost_price,
+          receiptNumber,
+          `Penjualan Kasir POS #${receiptNumber}`,
+          user.id,
+        ]
+      );
+    }
+
+    // Auto-journal POS sale (APPROVED instantly)
+    const cashOrBank = paymentMethod === 'CASH' ? '1-101' : '1-102';
+    const desc = `Penjualan Kasir POS #${receiptNumber} (${paymentMethod})`;
+
+    // Debit Kas/Bank
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'SALE', ?, ?, ?, 0, ?, 'APPROVED', ?)`,
+      [`gl-${saleId}-dr-cash`, receiptNumber, saleId, cashOrBank, grandTotal, desc, user.id]
+    );
+
+    // Credit Pendapatan Penjualan
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'SALE', ?, '4-101', 0, ?, ?, 'APPROVED', ?)`,
+      [`gl-${saleId}-cr-rev`, receiptNumber, saleId, grandTotal, desc, user.id]
+    );
+
+    // Debit HPP
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'SALE', ?, '5-101', ?, 0, ?, 'APPROVED', ?)`,
+      [`gl-${saleId}-dr-cogs`, receiptNumber, saleId, totalCogs, `HPP Penjualan POS #${receiptNumber}`, user.id]
+    );
+
+    // Credit Persediaan
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'SALE', ?, '1-104', 0, ?, ?, 'APPROVED', ?)`,
+      [
+        `gl-${saleId}-cr-inv`,
+        receiptNumber,
+        saleId,
+        totalCogs,
+        `Pengurangan Persediaan Penjualan #${receiptNumber}`,
+        user.id,
+      ]
+    );
+
+    await conn.commit();
+    res.json({
+      id: saleId,
+      receipt_number: receiptNumber,
+      payment_method: paymentMethod,
+      grand_total: grandTotal,
+      paid_amount: paidAmount,
+      change_amount: change,
+      cashier_id: user.id,
+      cashier_name: user.name,
+      items: items.map((i: any) => ({
+        product_name: i.product.name,
+        quantity: i.quantity,
+        subtotal: i.product.selling_price * i.quantity,
+      })),
+      created_at: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 7. ATTENDANCES
+app.get('/api/attendances', async (req, res) => {
+  try {
+    const [attendances]: any = await pool.query(
+      `SELECT a.*, u.name AS user_name, s.shift_name 
+       FROM attendances a
+       LEFT JOIN users u ON a.user_id = u.id
+       LEFT JOIN shifts s ON a.shift_id = s.id
+       ORDER BY a.created_at DESC;`
+    );
+    res.json(attendances);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/attendances/clock-in', async (req, res) => {
+  try {
+    const { user, shift, photoUrl, status, lateMinutes, calculatedWage } = req.body;
+    const today = new Date().toISOString().split('T')[0];
+    const timeNow = new Date().toTimeString().split(' ')[0];
+    const attId = `att-${Date.now()}`;
+
+    await pool.query(
+      `INSERT INTO attendances 
+       (id, user_id, shift_id, date, clock_in_time, status, late_minutes, calculated_wage, photo_in_url, is_paid)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [attId, user.id, shift.id, today, timeNow, status, lateMinutes, calculatedWage, photoUrl]
+    );
+
+    res.json({
+      id: attId,
+      user_id: user.id,
+      user_name: user.name,
+      shift_id: shift.id,
+      shift_name: shift.shift_name,
+      date: today,
+      clock_in_time: timeNow,
+      status,
+      late_minutes: lateMinutes,
+      calculated_wage: calculatedWage,
+      photo_in_url: photoUrl,
+      is_paid: false,
+      created_at: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/attendances/clock-out', async (req, res) => {
+  try {
+    const { attendanceId, photoOutUrl } = req.body;
+    const timeNow = new Date().toTimeString().split(' ')[0];
+
+    await pool.query(
+      `UPDATE attendances SET clock_out_time = ?, photo_out_url = ? WHERE id = ?`,
+      [timeNow, photoOutUrl, attendanceId]
+    );
+    res.json({ success: true, clock_out_time: timeNow });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 8. GENERAL LEDGER
+app.get('/api/journals', async (req, res) => {
+  try {
+    const [journals]: any = await pool.query(
+      `SELECT gl.*, coa.name AS account_name 
+       FROM general_ledger gl 
+       LEFT JOIN chart_of_accounts coa ON gl.account_code = coa.code 
+       ORDER BY gl.transaction_date DESC, gl.id DESC;`
+    );
+    res.json(journals);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// START SERVER
+app.listen(port, () => {
+  console.log(`[SIMAK Backend API] Berjalan pada http://localhost:${port}`);
+  console.log(`[SIMAK Backend API] Terhubung ke MySQL Database: '${process.env.DB_NAME || 'SIMAK'}'`);
+});
