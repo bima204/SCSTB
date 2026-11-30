@@ -58,7 +58,16 @@ export interface NavItemConfig {
   children?: SubNavItemConfig[];
 }
 
-export const getNavItemsForRole = (role: UserRole): NavItemConfig[] => {
+export const isDistributorUser = (user?: User | null): boolean => {
+  if (!user || user.role !== 'admin') return false;
+  return (
+    user.id === 'usr-admin-2' ||
+    /sodik|distribusi/i.test(user.name) ||
+    /sodik/i.test(user.email)
+  );
+};
+
+export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemConfig[] => {
   const financialReportsChildren: SubNavItemConfig[] = [
     { id: 'report-pl', label: 'Laba Rugi (Profit & Loss)' },
     { id: 'report-gl', label: 'Buku Besar (General Ledger)' },
@@ -83,67 +92,67 @@ export const getNavItemsForRole = (role: UserRole): NavItemConfig[] => {
 
   switch (role) {
     case 'admin':
+    case 'cashier':
+      if (isDistributorUser(user)) {
+        return [
+          {
+            id: 'delivery-order-list',
+            label: 'Foto Sampai & Retur',
+            icon: FileText,
+            roles: ['admin', 'cashier'],
+          },
+          {
+            id: 'attendance-kiosk',
+            label: 'Presensi Kehadiran',
+            icon: Clock,
+            roles: ['admin', 'cashier'],
+          },
+        ];
+      }
       return [
         {
           id: 'admin-dashboard',
-          label: 'Dashboard Gudang',
+          label: 'Dashboard Gudang & Kas',
           icon: LayoutDashboard,
-          roles: ['admin'],
+          roles: ['admin', 'cashier'],
+        },
+        {
+          id: 'pos-terminal',
+          label: 'Katalog Produk',
+          icon: Store,
+          roles: ['admin', 'cashier'],
         },
         {
           id: 'products-management',
           label: 'Master Data Barang',
-          icon: Store,
-          roles: ['admin'],
+          icon: ShoppingBag,
+          roles: ['admin', 'cashier'],
         },
         {
           id: 'purchase-receive',
           label: 'Penerimaan & Stok',
-          icon: ShoppingBag,
-          roles: ['admin'],
+          icon: RotateCcw,
+          roles: ['admin', 'cashier'],
           children: purchaseChildren,
         },
         {
           id: 'invoices-delivery',
           label: 'Faktur & Surat Jalan',
           icon: FileText,
-          roles: ['admin'],
+          roles: ['admin', 'cashier'],
           children: invoiceChildren,
         },
         {
           id: 'quick-expense',
           label: 'Kas Keluar Cepat',
           icon: Receipt,
-          roles: ['admin'],
-        },
-      ];
-
-    case 'cashier':
-      return [
-        {
-          id: 'cashier-dashboard',
-          label: 'Dashboard Kasir',
-          icon: LayoutDashboard,
-          roles: ['cashier'],
+          roles: ['admin', 'cashier'],
         },
         {
-          id: 'pos-terminal',
-          label: 'POS Kasir Terminal',
-          icon: Store,
-          roles: ['cashier'],
-        },
-        {
-          id: 'invoices-delivery',
-          label: 'Faktur & Surat Jalan',
-          icon: FileText,
-          roles: ['cashier'],
-          children: invoiceChildren,
-        },
-        {
-          id: 'quick-expense',
-          label: 'Kas Keluar Cepat',
-          icon: Receipt,
-          roles: ['cashier'],
+          id: 'attendance-kiosk',
+          label: 'Presensi Kehadiran',
+          icon: Clock,
+          roles: ['admin', 'cashier'],
         },
       ];
 
@@ -154,13 +163,6 @@ export const getNavItemsForRole = (role: UserRole): NavItemConfig[] => {
           label: 'Dashboard Akuntan',
           icon: LayoutDashboard,
           roles: ['accountant'],
-        },
-        {
-          id: 'invoices-delivery',
-          label: 'Faktur & Surat Jalan',
-          icon: FileText,
-          roles: ['accountant'],
-          children: invoiceChildren,
         },
         {
           id: 'verification-queue',
@@ -181,6 +183,12 @@ export const getNavItemsForRole = (role: UserRole): NavItemConfig[] => {
           icon: Wallet,
           roles: ['accountant'],
           children: payrollChildren,
+        },
+        {
+          id: 'attendance-kiosk',
+          label: 'Presensi Kehadiran',
+          icon: Clock,
+          roles: ['accountant'],
         },
       ];
 
@@ -280,7 +288,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   mobileOpen = false,
   onMobileClose,
 }) => {
-  const visibleNavs = getNavItemsForRole(currentUser.role);
+  const visibleNavs = getNavItemsForRole(currentUser.role, currentUser);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [expandedNavs, setExpandedNavs] = useState<Record<string, boolean>>({
     'invoices-delivery': true,
@@ -333,13 +341,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       <aside
         className={`${
           collapsed ? 'w-20' : 'w-72'
-        } h-full bg-white text-slate-800 flex flex-col justify-between shrink-0 transition-all duration-300 ease-in-out select-none rounded-[28px] border border-slate-200/80 shadow-md z-50 fixed md:sticky top-0 p-3.5 overflow-hidden ${
+        } h-full bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 flex flex-col justify-between shrink-0 transition-all duration-300 ease-in-out select-none rounded-[28px] border border-slate-200/80 dark:border-zinc-800 shadow-md z-50 fixed md:sticky top-0 p-3.5 overflow-hidden ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
         <div className="flex flex-col min-h-0 flex-1">
           {/* Top Brand Header */}
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 shrink-0">
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 dark:border-zinc-800 shrink-0">
             <div className="flex items-center gap-3 overflow-hidden">
               <div
                 onClick={onToggleCollapse}
@@ -350,10 +358,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               </div>
               {!collapsed && (
                 <div className="min-w-0 transition-opacity duration-200">
-                  <div className="font-bold text-sm tracking-tight text-slate-900 truncate">
+                  <div className="font-bold text-sm tracking-tight text-slate-900 dark:text-zinc-100 truncate">
                     SCS Banjarnegara
                   </div>
-                  <div className="text-[10px] text-lime-700 font-semibold tracking-wide uppercase truncate">
+                  <div className="text-[10px] text-lime-700 dark:text-lime-400 font-semibold tracking-wide uppercase truncate">
                     Enterprise ERP
                   </div>
                 </div>

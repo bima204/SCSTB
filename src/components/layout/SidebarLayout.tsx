@@ -8,6 +8,8 @@ import {
   Settings,
   Clock,
   Layers,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { useTheme } from '../../context/ThemeContext';
@@ -59,8 +61,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
   // Determine home dashboard page according to role
   const getHomeDashboard = (role: UserRole): ActivePage => {
-    if (role === 'admin') return 'admin-dashboard';
-    if (role === 'cashier') return 'cashier-dashboard';
+    if (role === 'admin' || role === 'cashier') return 'admin-dashboard';
     if (role === 'accountant') return 'accountant-dashboard';
     return 'executive-dashboard';
   };
@@ -96,7 +97,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
     activePage === 'quick-expense';
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F0F2F5] text-slate-900 font-sans p-0 sm:p-4 gap-0 sm:gap-4 select-none">
+    <div className="flex h-screen overflow-hidden bg-[#F0F2F5] dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 font-sans p-0 sm:p-4 gap-0 sm:gap-4 select-none transition-colors duration-200">
       {/* 1. Desktop / Tablet Sidebar (Hidden completely on mobile screens) */}
       <div className="hidden md:block h-full">
         <AppSidebar
@@ -112,26 +113,47 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
       </div>
 
       {/* 2. Main White Container */}
-      <div className="flex-1 flex flex-col min-w-0 h-full bg-[#FAFCFD] rounded-none sm:rounded-[32px] border-0 sm:border border-slate-200/80 shadow-none sm:shadow-sm overflow-hidden relative">
+      <div className="flex-1 flex flex-col min-w-0 h-full bg-[#FAFCFD] dark:bg-zinc-900 rounded-none sm:rounded-[32px] border-0 sm:border border-slate-200/80 dark:border-zinc-800 shadow-none sm:shadow-sm overflow-hidden relative transition-colors duration-200">
         {/* Top Navbar */}
-        <header className="h-16 px-4 sm:px-8 flex items-center justify-between shrink-0 border-b border-slate-100 bg-white sm:bg-transparent z-10">
+        <header className="h-16 px-4 sm:px-8 flex items-center justify-between shrink-0 border-b border-slate-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 sm:bg-transparent z-10">
           {/* Breadcrumb / Left area */}
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               {currentUser.role}
             </span>
-            <span className="text-slate-300">&bull;</span>
-            <span className="text-xs font-bold text-slate-700">
+            <span className="text-slate-300 dark:text-zinc-700">&bull;</span>
+            <span className="text-xs font-bold text-slate-700 dark:text-zinc-200">
               {currentUser.name}
             </span>
           </div>
 
-          {/* Right Status & Profile Avatar */}
+          {/* Right Status, Theme Toggle & Profile Avatar */}
           <div className="flex items-center gap-2 sm:gap-3">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 font-medium px-3 py-1.5 rounded-full bg-white border border-slate-200/80 shadow-2xs">
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-300 font-medium px-3 py-1.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 shadow-2xs">
               <Calendar className="w-3.5 h-3.5 text-slate-400" />
               <span>{todayFormatted}</span>
             </div>
+
+            {/* Light / Dark Mode Toggle Button */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-700 text-xs font-semibold shadow-2xs cursor-pointer transition-colors"
+              title={theme === 'dark' ? 'Aktifkan Mode Terang (Light)' : 'Aktifkan Mode Gelap (Dark)'}
+              aria-label="Toggle Light/Dark Mode"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden sm:inline">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-slate-600" />
+                  <span className="hidden sm:inline">Dark</span>
+                </>
+              )}
+            </button>
 
             {/* Profile Avatar Pill: Pada desktop klik untuk toggle sidebar, pada mobile buka modal pengaturan */}
             <button

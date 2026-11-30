@@ -49,12 +49,59 @@ app.get('/api/users', async (req, res) => {
   }
 });
 
+app.post('/api/users', async (req, res) => {
+  try {
+    const { id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active } = req.body;
+    await pool.query(
+      `INSERT INTO users (id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, name, email, role, pin_code, shift_id || 'shift-pagi', daily_wage || 0, late_penalty_hourly || 0, is_active ? 1 : 0]
+    );
+    res.json({ success: true, id });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const fields = req.body;
+    const allowed = ['name', 'email', 'role', 'pin_code', 'shift_id', 'daily_wage', 'late_penalty_hourly', 'is_active'];
+    const updates: string[] = [];
+    const values: any[] = [];
+    for (const key of allowed) {
+      if (fields[key] !== undefined) {
+        updates.push(`${key} = ?`);
+        values.push(key === 'is_active' ? (fields[key] ? 1 : 0) : fields[key]);
+      }
+    }
+    if (updates.length > 0) {
+      values.push(id);
+      await pool.query(`UPDATE users SET ${updates.join(', ')} WHERE id = ?;`, values);
+    }
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    await pool.query('DELETE FROM users WHERE id = ?;', [id]);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put('/api/users/:id/pin', async (req, res) => {
   try {
     const { id } = req.params;
     const { current_pin, new_pin } = req.body;
-    if (!new_pin || new_pin.length !== 6) {
-      return res.status(400).json({ error: 'PIN baru harus 6 digit angka.' });
+    if (!new_pin || typeof new_pin !== 'string' || new_pin.trim().length < 4 || new_pin.trim().length > 32) {
+      return res.status(400).json({ error: 'PIN baru harus 4–32 karakter.' });
     }
 
     const [rows]: any = await pool.query('SELECT pin_code FROM users WHERE id = ?;', [id]);
@@ -666,6 +713,174 @@ app.get('/api/journals', async (req, res) => {
        ORDER BY gl.transaction_date DESC, gl.id DESC;`
     );
     res.json(journals);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 9. DELIVERY ORDERS & COMPLAINTS
+app.get('/api/delivery-orders', async (req, res) => {
+  try {
+    const [dos]: any = await pool.query('SELECT * FROM delivery_orders ORDER BY created_at DESC;');
+    const [complaints]: any = await pool.query('SELECT * FROM delivery_complaints ORDER BY reported_at DESC;');
+    const mapped = dos.map((d: any) => ({
+      ...d,
+      is_standalone: Boolean(d.is_standalone),
+      items: JSON.parse(d.items_json || '[]'),
+      complaints: complaints.filter((c: any) => c.do_number === d.do_number),
+    }));
+    res.json(mapped);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/delivery-orders', async (req, res) => {
+  try {
+    const d = req.body;
+    await pool.query(
+      `INSERT INTO delivery_orders (id, do_number, sale_id, sale_receipt_number, customer_name, customer_phone, shipping_address, driver_name, vehicle_number, delivery_date, status, is_standalone, revision_count, items_json, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+       customer_name=VALUES(customer_name), customer_phone=VALUES(customer_phone), shipping_address=VALUES(shipping_address),
+       driver_name=VALUES(driver_name), vehicle_number=VALUES(vehicle_number), delivery_date=VALUES(delivery_date),
+       status=VALUES(status), revision_count=VALUES(revision_count), items_json=VALUES(items_json), notes=VALUES(notes)`,
+      [
+        d.id, d.do_number, d.sale_id || null, d.sale_receipt_number || '-', d.customer_name,
+        d.customer_phone || '-', d.shipping_address, d.driver_name || '-', d.vehicle_number || '-',
+        d.delivery_date, d.status || 'SHIPPED', d.is_standalone ? 1 : 0, d.revision_count || 0,
+        JSON.stringify(d.items || []), d.notes || null,
+      ]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/delivery-orders/:doNumber/deliver', async (req, res) => {
+  try {
+    const { doNumber } = req.params;
+    const { delivery_photo_url, delivered_at, delivered_by } = req.body;
+    await pool.query(
+      `UPDATE delivery_orders SET status='DELIVERED', delivery_photo_url=?, delivered_at=?, delivered_by=? WHERE do_number=?`,
+      [delivery_photo_url, delivered_at, delivered_by, doNumber]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/delivery-orders/:doNumber/complaints', async (req, res) => {
+  try {
+    const c = req.body;
+    await pool.query(
+      `INSERT INTO delivery_complaints (id, do_number, issue_type, item_name, qty_affected, description, photo_url, reported_by, reported_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')`,
+      [c.id, req.params.doNumber, c.issue_type, c.item_name, c.qty_affected || 1, c.description, c.photo_url || null, c.reported_by, c.reported_at]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/resolve', async (req, res) => {
+  try {
+    const { loss_amount, resolution_note, resolved_by, resolved_at } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET status='RESOLVED', loss_amount=?, resolution_note=?, resolved_by=?, resolved_at=? WHERE id=?`,
+      [loss_amount || 0, resolution_note || '', resolved_by, resolved_at, req.params.id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 10. KITCHEN ORDERS (Pesanan Dapur MBG)
+app.get('/api/kitchen-orders', async (req, res) => {
+  try {
+    const [rows]: any = await pool.query('SELECT * FROM kitchen_orders ORDER BY created_at DESC;');
+    res.json(
+      rows.map((r: any) => ({
+        ...r,
+        total_estimated_cost: Number(r.total_estimated_cost || 0),
+        total_selling_amount: Number(r.total_selling_amount || 0),
+        items: JSON.parse(r.items_json || '[]'),
+      }))
+    );
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/kitchen-orders', async (req, res) => {
+  try {
+    const k = req.body;
+    await pool.query(
+      `INSERT INTO kitchen_orders (id, order_number, kitchen_name, kitchen_phone, kitchen_address, week_label, delivery_target_date, items_json, total_estimated_cost, total_selling_amount, status, linked_do_number, linked_invoice_number, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status=VALUES(status), linked_do_number=VALUES(linked_do_number), linked_invoice_number=VALUES(linked_invoice_number)`,
+      [
+        k.id, k.order_number, k.kitchen_name, k.kitchen_phone || '-', k.kitchen_address, k.week_label,
+        k.delivery_target_date, JSON.stringify(k.items || []), k.total_estimated_cost || 0, k.total_selling_amount || 0,
+        k.status || 'REQUESTED', k.linked_do_number || null, k.linked_invoice_number || null, k.notes || null,
+        k.created_by, k.created_at,
+      ]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 11. PAYROLL SLIPS & OWNER APPROVAL
+app.get('/api/payroll-slips', async (req, res) => {
+  try {
+    const [rows]: any = await pool.query('SELECT * FROM payroll_slips ORDER BY payment_date DESC;');
+    res.json(
+      rows.map((r: any) => ({
+        ...r,
+        base_wages: Number(r.base_wages || 0),
+        deductions: Number(r.deductions || 0),
+        net_payout: Number(r.net_payout || 0),
+        attendance_ids: JSON.parse(r.attendance_ids_json || '[]'),
+      }))
+    );
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/payroll-slips', async (req, res) => {
+  try {
+    const s = req.body;
+    await pool.query(
+      `INSERT INTO payroll_slips (id, period, user_id, user_name, role, total_days_worked, total_late_days, total_late_minutes, base_wages, deductions, net_payout, payment_date, attendance_ids_json, approval_status, owner_note, approved_by, approved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE base_wages=VALUES(base_wages), deductions=VALUES(deductions), net_payout=VALUES(net_payout), approval_status=VALUES(approval_status), owner_note=VALUES(owner_note), approved_by=VALUES(approved_by), approved_at=VALUES(approved_at)`,
+      [
+        s.id, s.period, s.user_id, s.user_name, s.role, s.total_days_worked || 0,
+        s.total_late_days || 0, s.total_late_minutes || 0, s.base_wages || 0, s.deductions || 0,
+        s.net_payout || 0, s.payment_date, JSON.stringify(s.attendance_ids || []),
+        s.approval_status || 'PENDING_OWNER', s.owner_note || null, s.approved_by || null, s.approved_at || null,
+      ]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/sales/:id/settle', async (req, res) => {
+  try {
+    await pool.query(
+      `UPDATE sales SET payment_status='PAID', paid_amount=grand_total, change_amount=0 WHERE id=?`,
+      [req.params.id]
+    );
+    res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

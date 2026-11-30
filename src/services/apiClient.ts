@@ -1,4 +1,4 @@
-const API_BASE = 'http://localhost:3001/api';
+const API_BASE = '/api';
 
 export const apiClient = {
   async getHealth() {
@@ -62,6 +62,11 @@ export const apiClient = {
     return await res.json();
   },
 
+  async getSales() {
+    const res = await fetch(`${API_BASE}/sales`);
+    return await res.json();
+  },
+
   async createSale(data: any) {
     const res = await fetch(`${API_BASE}/sales`, {
       method: 'POST',
@@ -96,6 +101,26 @@ export const apiClient = {
 
   async getJournals() {
     const res = await fetch(`${API_BASE}/journals`);
+    return await res.json();
+  },
+
+  async getStockMovements() {
+    const res = await fetch(`${API_BASE}/stock-movements`);
+    return await res.json();
+  },
+
+  async getDeliveryOrders() {
+    const res = await fetch(`${API_BASE}/delivery-orders`);
+    return await res.json();
+  },
+
+  async getKitchenOrders() {
+    const res = await fetch(`${API_BASE}/kitchen-orders`);
+    return await res.json();
+  },
+
+  async getPayrollSlips() {
+    const res = await fetch(`${API_BASE}/payroll-slips`);
     return await res.json();
   },
 };

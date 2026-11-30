@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { RupiahInput } from '../common/RupiahInput';
 
 interface SettingsModalProps {
   currentUser: User;
@@ -53,7 +54,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
-  const [formRole, setFormRole] = useState<UserRole>('cashier');
+  const [formRole, setFormRole] = useState<UserRole>('admin');
   const [formPin, setFormPin] = useState('123456');
   const [formWage, setFormWage] = useState<number>(100000);
 
@@ -73,8 +74,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
 
-    if (newPin.length !== 6 || !/^\d{6}$/.test(newPin)) {
-      setFeedback({ type: 'error', message: 'PIN baru harus terdiri dari 6 digit angka.' });
+    if (newPin.trim().length < 4 || newPin.trim().length > 32) {
+      setFeedback({ type: 'error', message: 'PIN baru harus terdiri dari 4–32 karakter.' });
       return;
     }
 
@@ -148,13 +149,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     if (editingUserId) {
       // Edit User
-      mockDatabaseService.updateUser(editingUserId, {
+      const updatedUser = mockDatabaseService.updateUser(editingUserId, {
         name: formName,
         email: formEmail,
         role: formRole,
         pin_code: formPin,
         daily_wage: Number(formWage) || 0,
       });
+      if (updatedUser && editingUserId === currentUser.id) {
+        onUserUpdated?.(updatedUser);
+      }
       setFeedback({ type: 'success', message: `Data ${formName} berhasil diperbarui.` });
     } else {
       // Add User
@@ -247,8 +251,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           )}
 
-          {/* Admin Tab: Privilege Role & User Management */}
-          {currentUser.role === 'admin' && (
+          {/* Owner & Admin Tab: Privilege Role & User Management (Full CRUD) */}
+          {(currentUser.role === 'owner' || currentUser.role === 'admin') && (
             <button
               type="button"
               onClick={() => {
@@ -262,7 +266,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               <Users className="w-3.5 h-3.5 text-lime-600" />
-              <span>Kelola Role &amp; Pengguna (Admin)</span>
+              <span>Kelola Akun &amp; PIN (CRUD)</span>
             </button>
           )}
 
@@ -406,17 +410,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {/* ========================================================
-              TAB 2: ADMIN PRIVILEGE (TAMBAH, HAPUS, UBAH USER & ROLE)
+              TAB 2: OWNER & ADMIN FULL CRUD (TAMBAH, HAPUS, UBAH USER, PIN & ROLE)
              ======================================================== */}
-          {activeTab === 'admin-users' && currentUser.role === 'admin' && (
+          {activeTab === 'admin-users' && (currentUser.role === 'owner' || currentUser.role === 'admin') && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                    Daftar Pengguna &amp; Hak Akses Role
+                    Daftar Pengguna, PIN &amp; Hak Akses Role
                   </h4>
                   <p className="text-[11px] text-slate-400">
-                    Admin memiliki wewenang penuh mengelola akun karyawan.
+                    Tambah akun baru, ubah PIN / nama / role, atau hapus akun yang sudah tidak aktif.
                   </p>
                 </div>
                 {!isAddingUser && (
@@ -427,13 +431,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setEditingUserId(null);
                       setFormName('');
                       setFormEmail('');
-                      setFormRole('cashier');
+                      setFormRole('admin');
                       setFormPin('123456');
                     }}
                     className="px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>+ Tambah Akun</span>
+                    <span>Tambah Akun</span>
                   </button>
                 )}
               </div>
@@ -485,31 +489,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) => setFormRole(e.target.value as UserRole)}
                         className="w-full px-2 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 font-semibold focus:outline-none"
                       >
-                        <option value="admin">Admin</option>
+                        <option value="admin">Admin Gudang / Distribusi</option>
                         <option value="accountant">Akuntan</option>
-                        <option value="cashier">Kasir</option>
                         <option value="owner">Pemilik (Owner)</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">PIN Akses (6-Digit):</label>
+                      <label className="block text-slate-600 font-semibold mb-1">PIN Akses:</label>
                       <input
                         type="text"
-                        maxLength={6}
+                        maxLength={32}
                         required
                         value={formPin}
-                        onChange={(e) => setFormPin(e.target.value)}
+                        onChange={(e) => setFormPin(e.target.value.trim())}
                         className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 font-mono text-center font-bold text-slate-900"
                       />
                     </div>
                     <div>
                       <label className="block text-slate-600 font-semibold mb-1">Upah Harian (Rp):</label>
-                      <input
-                        type="number"
-                        min="0"
+                      <RupiahInput
                         value={formWage}
-                        onChange={(e) => setFormWage(Number(e.target.value) || 0)}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900"
+                        onChange={setFormWage}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 font-mono text-right"
                       />
                     </div>
                   </div>
@@ -589,10 +590,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="relative">
                   <input
                     type={showCurrentPin ? 'text' : 'password'}
-                    maxLength={6}
+                    maxLength={32}
                     value={currentPin}
-                    onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="6 Digit PIN Lama"
+                    onChange={(e) => setCurrentPin(e.target.value.trim())}
+                    placeholder="PIN Lama"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
                   />
                   <button
@@ -607,15 +608,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  PIN Baru (6 Digit Angka):
+                  PIN Baru (4–32 Karakter):
                 </label>
                 <div className="relative">
                   <input
                     type={showNewPin ? 'text' : 'password'}
-                    maxLength={6}
+                    maxLength={32}
                     value={newPin}
-                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="6 Digit Angka Baru"
+                    onChange={(e) => setNewPin(e.target.value.trim())}
+                    placeholder="PIN Baru"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
                   />
                   <button
@@ -634,9 +635,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
                 <input
                   type="password"
-                  maxLength={6}
+                  maxLength={32}
                   value={confirmPin}
-                  onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => setConfirmPin(e.target.value.trim())}
                   placeholder="Ulangi PIN Baru"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
                 />

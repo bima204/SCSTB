@@ -36,25 +36,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ currentU
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-              Dashboard Pembelian &amp; Gudang
+              Dashboard Gudang, Distribusi &amp; Kas
             </h2>
             <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold border border-zinc-200 dark:border-zinc-700">
               ADMIN WORKSPACE
             </span>
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Ringkasan status persediaan barang, pengadaan supplier, dan mutasi fisik gudang.
+            Ringkasan stok gudang, penerimaan supplier, faktur/surat jalan, dan kas keluar operasional.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('purchase-receive')}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-xs font-semibold text-white dark:text-zinc-900 shadow-xs cursor-pointer transition-all"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Input Penerimaan Baru</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('invoices-delivery')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-800 shadow-2xs cursor-pointer transition-all"
+          >
+            <Truck className="w-3.5 h-3.5" />
+            <span>Faktur &amp; Surat Jalan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('quick-expense')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-800 shadow-2xs cursor-pointer transition-all"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Kas Keluar Cepat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('purchase-receive')}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-xs font-semibold text-white dark:text-zinc-900 shadow-xs cursor-pointer transition-all"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Input Penerimaan Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards */}

@@ -77,7 +77,7 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
 
           {/* A4 Paper Preview Area */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100">
-            <div className="bg-white border border-slate-300 shadow-sm p-6 sm:p-10 mx-auto max-w-[820px]">
+            <div className="a4-paper-preview bg-white border border-slate-300 shadow-sm p-6 sm:p-10 mx-auto max-w-[820px]">
               {printableDocument}
             </div>
           </div>

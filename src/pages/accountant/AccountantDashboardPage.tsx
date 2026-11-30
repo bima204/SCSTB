@@ -42,8 +42,11 @@ export const AccountantDashboardPage: React.FC<AccountantDashboardPageProps> = (
     .filter((j) => j.account_code === '2101')
     .reduce((acc, j) => acc + (j.credit - j.debit), 0);
 
-  // Payroll Slips
+  // Payroll Slips & Owner Decisions
   const totalPayrollDisbursed = payrollSlips.reduce((acc, p) => acc + p.net_payout, 0);
+  const ownerApprovedSlips = payrollSlips.filter((s) => s.approval_status === 'APPROVED_OWNER');
+  const ownerReturnedSlips = payrollSlips.filter((s) => s.approval_status === 'RETURNED_TO_ACCOUNTANT');
+  const ownerPendingSlips = payrollSlips.filter((s) => !s.approval_status || s.approval_status === 'PENDING_OWNER');
 
   return (
     <div className="space-y-5 text-slate-800 dark:text-zinc-100">
@@ -316,6 +319,118 @@ export const AccountantDashboardPage: React.FC<AccountantDashboardPageProps> = (
               </div>
             </div>
           </div>
+        </div>
+      </div>
+      {/* Rekap Keputusan Owner atas Penggajian (Approve / Reject / Revisi) */}
+      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-lime-600" />
+              Laporan &amp; Rekap Keputusan Owner (Approve / Reject Slip Gaji)
+            </h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Pantau hasil persetujuan, penolakan/revisi, serta catatan koreksi gaji langsung dari Owner.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+              Disetujui: {ownerApprovedSlips.length}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+              Ditolak / Revisi: {ownerReturnedSlips.length}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+              Menunggu: {ownerPendingSlips.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('payroll-management')}
+              className="px-3 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <span>Kelola Payroll</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-zinc-50 dark:bg-zinc-800/50 text-zinc-500 dark:text-zinc-400 uppercase text-[10px] font-medium border-b border-zinc-100 dark:border-zinc-800">
+              <tr>
+                <th className="px-4 py-3">Karyawan &amp; Periode</th>
+                <th className="px-4 py-3 text-right">Gaji Pokok</th>
+                <th className="px-4 py-3 text-right">Potongan Absen</th>
+                <th className="px-4 py-3 text-right">Gaji Bersih</th>
+                <th className="px-4 py-3">Status Owner</th>
+                <th className="px-4 py-3">Catatan &amp; Waktu Keputusan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {payrollSlips.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-zinc-400">
+                    Belum ada slip gaji yang diajukan ke Owner.
+                  </td>
+                </tr>
+              ) : (
+                payrollSlips.map((slip) => (
+                  <tr key={slip.id} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
+                    <td className="px-4 py-3">
+                      <div className="font-bold text-zinc-900 dark:text-zinc-100">{slip.user_name}</div>
+                      <div className="text-[10px] text-zinc-400 font-mono">
+                        {slip.period} &bull; {slip.total_days_worked} hari kerja
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      Rp {slip.base_wages.toLocaleString('id-ID')}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-rose-600 font-semibold">
+                      - Rp {slip.deductions.toLocaleString('id-ID')}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-zinc-900 dark:text-zinc-100">
+                      Rp {slip.net_payout.toLocaleString('id-ID')}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase border ${
+                          slip.approval_status === 'APPROVED_OWNER'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : slip.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                              ? 'bg-rose-100 text-rose-800 border-rose-300'
+                              : 'bg-amber-100 text-amber-800 border-amber-300'
+                        }`}
+                      >
+                        {slip.approval_status === 'APPROVED_OWNER'
+                          ? 'Disetujui Owner'
+                          : slip.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                            ? 'Ditolak / Revisi'
+                            : 'Menunggu Owner'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-[11px] text-zinc-600 dark:text-zinc-300">
+                      {slip.owner_note ? (
+                        <div>
+                          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                            {slip.approved_by || 'Owner'}:
+                          </span>{' '}
+                          {slip.owner_note}
+                        </div>
+                      ) : (
+                        <span className="text-zinc-400">-</span>
+                      )}
+                      {slip.approved_at && (
+                        <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                          {new Date(slip.approved_at).toLocaleString('id-ID')}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

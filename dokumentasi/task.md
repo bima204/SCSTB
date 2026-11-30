@@ -1,137 +1,67 @@
 # Analisis Kebutuhan & Roadmap Tugas (task.md)
-**Proyek SIMAK ERP: POS, Manajemen Gudang, Akuntansi Double-Entry & Penggajian**
+**Proyek SIMAK ERP — SCS Banjarnegara (Aggregator & Distribusi Kebutuhan Dapur MBG)**
 
 ---
 
 ## 1. Status Ringkasan Proyek
-- **Progress Keseluruhan**: ~82% Selesai
-- **Fondasi Sistem**: Database MySQL `SIMAK` aktif, REST API server Node.js/Express di port 3001, Frontend React 19 + TypeScript + Tailwind CSS.
-- **Tampilan Antarmuka**: Sidebar Royal Blue tunggal responsif, mode Light/Dark toggle, dan dashboard per-role selalu di posisi paling atas.
+- **Progress Keseluruhan**: ~90% Selesai (Core ERP, Akuntansi GL, Presensi Privat, Payroll Approval Owner, PDF A4 Monokrom, & Sinkronisasi MySQL/ngrok)
+- **Fondasi Sistem**: Database MySQL `SIMAK`, REST API Express di port `3001` (dengan Vite `/api` proxy untuk `localhost` & `ngrok`), Frontend React 19 + TypeScript + Tailwind CSS v4.
+- **Tampilan Antarmuka**: Desain bersih modern, default **Light Mode** di semua perangkat dengan tombol toggle **Light / Dark Mode** di header dashboard (halaman Login independen selalu Light), serta floating bottom navigation bar di mobile.
 
 ---
 
-## 2. Checklist Kebutuhan Sistem (Sudah vs Belum)
+## 2. Perkembangan yang Sudah Selesai (Done)
 
-### A. Autentikasi & Antarmuka Utama (UI/UX)
-- [x] Desain halaman Login exact match sesuai mockup referensi (kartu biru kiri, tombol merah Sign In, ilustrasi laptop kanan).
-- [x] Pembatasan mode Light Only di halaman login dan Dual Mode (Light/Dark) setelah login.
-- [x] Arsitektur Sidebar Terpusat dalam 1 file (`AppSidebar.tsx`) dengan palet Royal Blue Gradient.
-- [x] Menu Dashboard selalu di urutan paling atas di sidebar untuk setiap peran pengguna.
-- [x] Perbaikan tinggi sidebar (`h-screen sticky`) sehingga footer user & tombol Logout tidak terpotong pada halaman panjang.
-- [x] Auto-redirect ke Dashboard spesifik saat login atau saat berpindah akun di navbar atas.
-- [x] Dukungan responsif mobile drawer (`<768px`) lengkap dengan tombol hamburger, backdrop animasi, dan tombol close.
-- [x] Fitur Pengaturan Keamanan Akun & Ubah PIN 6-digit mandiri (diakses via tombol Setting navbar dan icon gear footer sidebar).
+### A. Autentikasi, Tema & Kontrol Akun (Owner Full CRUD)
+- [x] Halaman Login bersih terpusat dengan tombol **Absensi Karyawan** (tanpa PKL/Magang, tanpa daftar akun demo, selalu Light independen).
+- [x] Default tema **Light** di semua perangkat (tidak terpengaruh tema gelap OS), disertai tombol toggle **Light / Dark** di header dashboard.
+- [x] Peleburan peran **Kasir** ke **Admin Gudang & Distribusi** (3 peran utama: `admin`, `accountant`, `owner`).
+- [x] **Owner Full CRUD** di semua modul operasional (tanpa batasan read-only).
+- [x] **Pusat Kontrol Akun (Owner)**: Switch Account instan ke akun mana saja, ubah nama user, tambah akun, ubah PIN/role/upah, dan hapus akun.
+- [x] Dukungan PIN alfanumerik (4–32 karakter) untuk login & absensi (`202511001AG` Admin Gudang, `202511002AP` Distribusi, `202511003AK` Akuntan).
 
----
+### B. Gudang, Katalog & Pengadaan Supplier
+- [x] Master Data Barang (`cost_price` & `selling_price` untuk mark-up, SKU, barcode, stok minimum) dengan Full CRUD.
+- [x] Katalog Produk bersih (panel Keranjang Kasir telah dihapus sesuai alur B2B).
+- [x] Penerimaan Pembelian Supplier (Tunai, Bank, Tempo/Kredit) wajib foto nota & foto fisik barang live + Moving Average HPP.
+- [x] Penyesuaian stok rusak/hilang (`Stock Adjustment`).
 
-### B. Modul Kasir & Point of Sale (POS)
-- [x] Pencarian produk real-time via Nama Barang, SKU, atau Scan Barcode.
-- [x] Filter kategori produk (Sembako, Minuman, Makanan Ringan, dll).
-- [x] Validasi ketersediaan stok fisik di kasir (mencegah penjualan saat stok habis).
-- [x] Perhitungan subtotal, diskon, uang diterima, dan uang kembalian.
-- [x] Metode pembayaran Tunai (Kas Laci) dan Non-Tunai (QRIS / Bank).
-- [x] Pengurangan stok otomatis saat transaksi checkout berhasil.
-- [x] Pencatatan mutasi keluar `OUT_SALE` ke kartu stok.
-- [x] Posting otomatis ke General Ledger: Kas/Bank (Dr), Penjualan (Cr), HPP (Dr), Persediaan (Cr).
-- [x] Pop-up cetak struk kasir (*Print Receipt Modal*) setelah transaksi sukses.
-- [ ] Fitur *Hold/Park Transaction* (menunda transaksi pelanggan yang belum selesai belanja).
-- [ ] Integrasi cetak langsung ke printer thermal POS (Bluetooth/ESC-POS 58mm & 80mm).
-- [ ] Dukungan diskon bertingkat (grosir/member toko) dan barcode scanner hardware USB tanpa delay.
+### C. Faktur Penjualan & Surat Jalan (PDF Resmi A4)
+- [x] Penerbitan Surat Jalan lebih awal (*standalone DO*) dan **Revisi Surat Jalan** otomatis berdasarkan nomor SJ.
+- [x] Template **PDF Resmi A4 Monokrom (Hitam-Putih)** tanpa warna-warni untuk **Surat Jalan (DO)** dan **Invoice (Faktur Penjualan)** via `#print-sheet-portal`.
 
----
+### D. Verifikasi Akuntan, Laporan Keuangan & Payroll Approval Owner
+- [x] Antrean Verifikasi Split oleh Akuntan (`Approve` → posting GL otomatis, `Reject` → rollback stok tanpa jurnal beban `5-104`).
+- [x] 14 Core Chart of Accounts (COA) dengan Laporan Laba Rugi, Buku Besar (GL), Arus Kas, dan Kartu Stok.
+- [x] **Presensi Kehadiran Privat**: Setiap akun memiliki menu `Presensi Kehadiran` pribadi (otomatis mendeteksi Clock-In / Clock-Out, tidak bisa mengakses data/foto/gaji karyawan lain).
+- [x] **Rekap Foto & Waktu Presensi** untuk Owner (melihat foto selfie & jam masuk/pulang seluruh karyawan).
+- [x] **Kalkulasi Gaji, Potongan Absen & Approval Owner** di Modul Owner (lihat upah kotor, potongan keterlambatan, edit nominal, **Approve**, atau **Kembalikan ke Akuntan** dengan catatan).
+- [x] **Laporan & Rekap Keputusan Owner** di Dashboard Akuntan (status Disetujui, Ditolak/Revisi, Menunggu, beserta catatan & waktu keputusan Owner).
 
-### C. Modul Gudang & Penerimaan Barang (Admin)
-- [x] Form input penerimaan faktur pembelian barang dari supplier.
-- [x] Pilihan metode pembayaran pembelian: Tunai, Transfer Bank, atau Kredit/Tempo.
-- [x] Anti-Fraud Kamera: Pengambilan foto nota faktur & foto fisik barang live via kamera (WebP).
-- [x] Penambahan stok fisik seketika di gudang.
-- [x] Rekalkulasi Harga Pokok Penjualan (HPP) otomatis dengan metode **Moving Average**.
-- [x] Pencatatan transaksi sebagai `PENDING` menunggu audit Akuntan (*Split Approval*).
-- [x] Fitur penyesuaian stok manual / barang rusak (*Stock Adjustment / Damaged Out*).
-- [ ] Fitur Return Barang ke Supplier (Retur Pembelian jika barang cacat/salah kirim).
-- [ ] Fitur Stock Opname periodik dengan tabel perbandingan stok sistem vs hitungan fisik.
-- [ ] Master data manajemen supplier (alamat, kontak sales, termin pembayaran).
+### E. Database MySQL & Sinkronisasi
+- [x] Sumber data tunggal MySQL (`SIMAK`) dengan `syncWithDatabase()` yang menimpa state lokal agar `localhost` dan `ngrok` menampilkan data identik.
+- [x] Endpoint CRUD User (`/api/users`), Produk, Pembelian/Pengeluaran, Penjualan, Presensi, Mutasi Stok, dan Jurnal GL.
 
 ---
 
-### D. Modul Pengeluaran Kas Kecil (Kasir & Admin)
-- [x] Pencatatan pengeluaran kas darurat (plastik/kemasan, bensin, token listrik, ATK).
-- [x] Pengambilan foto struk belanja live via kamera sebagai bukti sah.
-- [x] Estimasi pemotongan uang fisik laci kasir secara langsung di dashboard kasir.
-- [x] Penerusan transaksi ke antrean verifikasi akuntan.
-- [ ] Batasan limit maksimal kas kecil kasir per shift (misal max Rp 100.000/transaksi).
+## 3. Backlog Pengembangan Berikutnya: Siklus Khusus SCS Banjarnegara – Dapur MBG *(Belum Dikerjakan)*
 
----
+Sesuai model bisnis **SCS Banjarnegara sebagai aggregator/tangan ke-3 untuk Dapur MBG** (Dapur mengirim kebutuhan mingguan → SCS mencarikan ke supplier → mark-up harga → kirim dengan Surat Jalan → tagih Invoice):
 
-### E. Modul Verifikasi & Audit (Akuntan)
-- [x] Tabel antrean verifikasi nota pembelian & kas keluar status `PENDING`.
-- [x] Pemeriksaan dokumen fisik foto nota dan foto barang dengan timestamp watermark.
-- [x] Tombol **Approve**: Mengesahkan transaksi dan otomatis menerbitkan baris jurnal General Ledger.
-- [x] Tombol **Reject**: Membatalkan transaksi draf dengan input alasan penolakan.
-- [x] Kaidah Akuntansi: Rollback stok fisik tanpa membebankan jurnal selisih `5-104` jika draf pembelian ditolak akuntan.
-- [ ] Filter antrean verifikasi berdasarkan rentang tanggal dan nama staf penginput.
-- [ ] Log riwayat approval/rejection terdahulu yang sudah selesai diverifikasi.
+### A. Untuk Pak Sodik (Distributor / Pengiriman Lapangan)
+- [x] **Update Status Pengiriman & Upload Foto Barang Sampai**: Pak Sodik dapat menandai Surat Jalan sebagai terkirim/sampai sekaligus mengambil foto bukti serah terima barang di lokasi Dapur MBG.
+- [x] **Form Keluhan / Selisih Pengiriman Lapangan**: Form di halaman Surat Jalan bagi Pak Sodik untuk mencatat keluhan dapur (barang kurang, rusak, atau minta ganti) langsung dari HP di lapangan.
 
----
+### B. Untuk Diki (Admin Gudang & Penjualan)
+- [x] **Modul Pesanan Mingguan Dapur MBG (Request Order)**: Mencatat daftar kebutuhan mingguan dari tiap Dapur MBG sebagai panduan belanja supplier, lalu dikonversi menjadi Surat Jalan & Invoice.
+- [x] **Rekap Kebutuhan Dana Belanja Supplier**: Ringkasan nominal dana yang dibutuhkan saat supplier datang mengantar barang untuk diajukan ke Akuntan.
+- [x] **Form Buat Invoice Penjualan B2B (Mark-Up Dapur MBG)**: Form pembuatan faktur tagihan langsung ke Dapur MBG (pilih Dapur, barang, harga jual setelah mark-up, metode Lunas/Tempo, dan tautan ke Surat Jalan).
 
-### F. Modul Buku Besar & Laporan Keuangan (Akuntansi)
-- [x] Standar Double-Entry Bookkeeping seimbang (Total Debit = Total Kredit).
-- [x] 14 Core Chart of Accounts (COA) resmi toko retail (termasuk 3-103 Prive Pemilik dan 2-102 Beban Gaji Terutang).
-- [x] Laporan Laba Rugi (Profit & Loss) real-time: Pendapatan Bruto, HPP, Laba Kotor, Beban, Laba Bersih.
-- [x] Buku Besar Umum (General Ledger) per akun COA.
-- [x] Laporan Arus Kas Masuk & Keluar (Cash Flow) pergerakan kas laci & bank.
-- [x] Kartu Mutasi Stok Barang Dagang (in-flow & out-flow per SKU).
-- [x] Filter status laporan: Hanya APPROVED vs Termasuk PENDING.
-- [ ] Ekspor Laporan Keuangan ke format Excel (XLSX) dan PDF.
-- [ ] Laporan Neraca Saldo (Balance Sheet: Aset = Kewajiban + Ekuitas).
-- [ ] Pelunasan faktur hutang supplier tempo (`2-101`) dengan pilihan rekening bank bayar.
+### C. Untuk Karina (Akuntan)
+- [x] **Pelunasan Piutang Dapur MBG (`1-103`)**: Menu mencatat pembayaran faktur Tempo dari Dapur MBG (`UNPAID` → `PAID`) dengan jurnal otomatis `Kas/Bank (Dr)` vs `Piutang Usaha (Cr)`.
+- [x] **Tindak Lanjut Form Keluhan Pengiriman**: Menindaklanjuti laporan keluhan dari Pak Sodik (penyesuaian/potong tagihan invoice dapur atau pencatatan ke beban selisih/rusak `5-104`).
+- [x] **Rekap Margin Mark-Up per Dapur / per Pengiriman**: Laporan perbandingan modal beli supplier vs harga jual mark-up ke Dapur MBG.
 
----
-
-### G. Modul Absensi & Penggajian (Payroll)
-- [x] Kiosk Absensi Live dengan pemilihan shift (Shift Pagi / Shift Siang).
-- [x] Validasi PIN 6-digit keamanan per karyawan.
-- [x] Kamera live capture bukti foto wajah saat Clock In & Clock Out.
-- [x] Deteksi otomatis status kehadiran: Tepat Waktu (PRESENT) atau Terlambat (LATE) dengan grace period 15 menit.
-- [x] Perhitungan menit keterlambatan otomatis.
-- [x] Rumus kalkulasi slip gaji selaras: (Hari Hadir × Upah Harian) - (Hari Telat × Denda Telat Harian).
-- [x] Pencairan gaji karyawan dengan auto-posting jurnal pengeluaran kas bank (`5-102` Dr vs `1-102` Cr).
-- [ ] Rekapitulasi absensi bulanan per karyawan dalam bentuk tabel kalender kehadiran.
-- [ ] Cetak / Download Slip Gaji PDF untuk diserahkan ke masing-masing karyawan.
-- [ ] Komponen tunjangan tambahan (bonus lembur / insentif penjualan kasir).
-
----
-
-### H. Modul Dashboard Eksekutif (Owner)
-- [x] KPI Eksekutif: Gross Revenue, Net Profit, Liquid Cash/Bank, dan Total Valuasi Persediaan.
-- [x] Toggle kalkulasi laba bersih (Approved Only vs Include Pending).
-- [x] Visualisasi ringkasan efisiensi operasional dan rating staf.
-- [x] Pemantauan live kehadiran staf kerja hari ini.
-- [x] Enforce Hak Akses Owner: Mode Read-Only Monitoring pada modul operasional (POS, Penerimaan Stok, Kas Keluar) untuk menjaga *Segregation of Duties*.
-- [ ] Grafik tren omset harian/bulanan (Line Chart / Bar Chart interaktif).
-- [ ] Analisis produk terlaris (*Top 5 Best-Selling Products*) dan produk lambat (*Dead Stock*).
-
----
-
-### I. Database & Konektivitas Backend
-- [x] Skema database MySQL `SIMAK` dengan 11 tabel relasional dan foreign keys.
-- [x] Backend Express API (port 3001) terhubung ke MySQL connection pool.
-- [x] Pembersihan data dummy: Memulai transaksi dari 0 data dengan master COA, user, dan shift bersih.
-- [x] Master data 6 produk awal dengan stok awal 0 unit siap transaksi.
-- [x] Sinkronisasi dua arah frontend-backend saat aplikasi dimuat (`syncWithDatabase`).
-- [ ] Migrasi penuh endpoint POS Checkout & Pembelian untuk menulis langsung ke database MySQL selain LocalStorage fallback.
-- [ ] Fitur backup otomatis database MySQL harian ke file `.sql` arsip.
-
----
-
-## 3. Rekomendasi Prioritas Pengembangan Selanjutnya (Sprint Plan)
-
-1. **Prioritas 1 (Operasional Kasir & Penjualan)**:
-   - Integrasi cetak langsung printer thermal Bluetooth/USB ESC-POS.
-   - Master data produk: Form tambah, edit harga jual/beli, dan barcode baru langsung dari admin.
-2. **Prioritas 2 (Finansial & Utang Supplier)**:
-   - Form pelunasan invoice hutang tempo supplier (Accounts Payable Settlement) di modul Akuntan.
-   - Ekspor laporan Laba Rugi dan Neraca ke file Excel / PDF.
-3. **Prioritas 3 (SDM & Slip Gaji)**:
-   - Fitur cetak slip gaji karyawan perorangan (PDF).
-   - Pengaturan jam shift dinamis langsung dari antarmuka tanpa edit database manual.
+### D. Infrastruktur Database MySQL Lanjutan
+- [x] Penambahan tabel & endpoint MySQL untuk `delivery_orders` (Surat Jalan + foto sampai), `delivery_complaints` (Form Keluhan), `kitchen_orders` (Pesanan Dapur MBG), dan `payroll_slips` (termasuk status approval Owner).
+- [x] Ekspor Laporan Keuangan & Slip Gaji ke Excel (XLSX/CSV) / PDF.

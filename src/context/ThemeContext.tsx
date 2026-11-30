@@ -9,13 +9,13 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-const THEME_STORAGE_KEY = 'SIMAK_THEME';
+const THEME_STORAGE_KEY = 'SIMAK_THEME_MODE';
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
-    return 'dark'; // default enterprise dark
+    if (saved === 'dark' || saved === 'light') return saved;
+    return 'light'; // Selalu default light di semua perangkat tanpa mengikuti tema OS
   });
 
   useEffect(() => {

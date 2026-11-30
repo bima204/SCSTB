@@ -14,6 +14,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { RupiahInput } from '../../components/common/RupiahInput';
 
 export const ExecutiveDashboardPage: React.FC = () => {
   const [profitFilter, setProfitFilter] = useState<'APPROVED_ONLY' | 'INCLUDE_PENDING'>('APPROVED_ONLY');
@@ -26,6 +27,12 @@ export const ExecutiveDashboardPage: React.FC = () => {
   const allUsers = mockDatabaseService.getUsers();
   const ownerUser = allUsers.find((u) => u.role === 'owner') || allUsers[0];
   const users = allUsers.filter((u) => u.role !== 'owner');
+  const [payrollSlips, setPayrollSlips] = useState(() => mockDatabaseService.getPayrollSlips());
+  const [editingSlipId, setEditingSlipId] = useState<string | null>(null);
+  const [editBaseWages, setEditBaseWages] = useState<number>(0);
+  const [editDeductions, setEditDeductions] = useState<number>(0);
+  const [editOwnerNote, setEditOwnerNote] = useState<string>('');
+  const [payrollFeedback, setPayrollFeedback] = useState<string | null>(null);
 
   // Filter journals for calculation
   const targetJournals = journals.filter((j) => {
@@ -80,7 +87,7 @@ export const ExecutiveDashboardPage: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2">
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-            Selamat Datang, Hendra Gunawan
+            Selamat Datang, Denny Yulloh
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
             Pantau arus kas, kinerja penjualan, stok gudang, dan keuangan SCS Banjarnegara secara real-time.
@@ -143,9 +150,8 @@ export const ExecutiveDashboardPage: React.FC = () => {
               <div className="text-lg font-black text-slate-900 tabular-nums">
                 Rp {totalRev.toLocaleString('id-ID')}
               </div>
-              <div className="text-[10px] text-emerald-600 font-bold mt-0.5 flex items-center gap-0.5">
-                <span>+34.5%</span>
-                <span className="text-slate-400 font-normal">vs bulan lalu</span>
+              <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+                Terposting GL ({targetJournals.length} entri)
               </div>
             </div>
           </div>
@@ -162,9 +168,8 @@ export const ExecutiveDashboardPage: React.FC = () => {
               <div className="text-lg font-black text-slate-900 tabular-nums">
                 Rp {netProfit.toLocaleString('id-ID')}
               </div>
-              <div className="text-[10px] text-emerald-600 font-bold mt-0.5 flex items-center gap-0.5">
-                <span>+12.01%</span>
-                <span className="text-slate-400 font-normal">terposting GL</span>
+              <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+                Real-time Laba Bersih GL
               </div>
             </div>
           </div>
@@ -226,42 +231,49 @@ export const ExecutiveDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Monetra Bar Chart Visualization with Highlighted Active Month */}
+          {/* Cash Flow Bar Chart from Real GL Journals */}
           <div className="pt-6">
             <div className="h-44 flex items-end justify-between gap-2 sm:gap-3 px-2">
-              {[
-                { month: 'Jan', val: 35 },
-                { month: 'Feb', val: 50 },
-                { month: 'Mar', val: 40 },
-                { month: 'Apr', val: 65 },
-                { month: 'Mei', val: 55 },
-                { month: 'Jun', val: 45 },
-                { month: 'Jul', val: 75 },
-                { month: 'Agu', val: 60 },
-                { month: 'Sep', val: 70 },
-                { month: 'Okt', val: 85 },
-                { month: 'Nov', val: 100, active: true, amount: 'Rp 45.890.000' },
-                { month: 'Des', val: 30 },
-              ].map((b, idx) => (
-                <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
-                  {b.active && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-900 text-white shadow-xs font-mono">
-                      {b.amount}
-                    </span>
-                  )}
-                  <div
-                    style={{ height: `${b.val}%` }}
-                    className={`w-full max-w-[28px] rounded-lg transition-all duration-300 ${
-                      b.active
-                        ? 'bg-lime-400 shadow-md shadow-lime-400/30'
-                        : 'bg-slate-100 group-hover:bg-slate-200'
-                    }`}
-                  />
-                  <span className={`text-[10px] font-bold ${b.active ? 'text-slate-900' : 'text-slate-400'}`}>
-                    {b.month}
-                  </span>
-                </div>
-              ))}
+              {(() => {
+                const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+                const currentMonthIdx = new Date().getMonth();
+                const monthlyTotals = monthNames.map((_, mIdx) => {
+                  const monthRev = targetJournals
+                    .filter((j) => j.account_code === '4-101' && new Date(j.transaction_date).getMonth() === mIdx)
+                    .reduce((sum, j) => sum + Number(j.credit || 0), 0);
+                  const monthExp = targetJournals
+                    .filter((j) => j.account_code.startsWith('5-') && new Date(j.transaction_date).getMonth() === mIdx)
+                    .reduce((sum, j) => sum + Number(j.debit || 0), 0);
+                  return Math.max(0, monthRev - monthExp);
+                });
+                const maxVal = Math.max(...monthlyTotals, 1);
+
+                return monthNames.map((month, idx) => {
+                  const amount = monthlyTotals[idx];
+                  const isActive = idx === currentMonthIdx;
+                  const heightPct = amount > 0 ? Math.max(15, Math.round((amount / maxVal) * 100)) : 8;
+                  return (
+                    <div key={month} className="flex-1 flex flex-col items-center gap-2 h-full justify-end group">
+                      {isActive && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-900 text-white shadow-xs font-mono whitespace-nowrap">
+                          Rp {amount.toLocaleString('id-ID')}
+                        </span>
+                      )}
+                      <div
+                        style={{ height: `${heightPct}%` }}
+                        className={`w-full max-w-[28px] rounded-lg transition-all duration-300 ${
+                          isActive
+                            ? 'bg-lime-400 shadow-md shadow-lime-400/30'
+                            : 'bg-slate-100 group-hover:bg-slate-200'
+                        }`}
+                      />
+                      <span className={`text-[10px] font-bold ${isActive ? 'text-slate-900' : 'text-slate-400'}`}>
+                        {month}
+                      </span>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>
@@ -324,6 +336,277 @@ export const ExecutiveDashboardPage: React.FC = () => {
               })}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* 4. Khusus Modul Owner: Kalkulasi Gaji & Potongan Absensi + Approval Penggajian dari Akuntan */}
+      <div className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-lime-600" />
+              <span>Rekap Gaji, Potongan Absen &amp; Persetujuan Payroll (Khusus Owner)</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Pantau kalkulasi gaji kotor, potongan keterlambatan absensi, serta edit, setujui, atau kembalikan slip gaji ke Akuntan.
+            </p>
+          </div>
+          {payrollFeedback && (
+            <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+              {payrollFeedback}
+            </span>
+          )}
+        </div>
+
+        {/* Live Kalkulasi Gaji & Potongan Absen per Karyawan */}
+        <div className="overflow-x-auto rounded-2xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
+              <tr>
+                <th className="p-3">Karyawan</th>
+                <th className="p-3 text-right">Upah / Hari</th>
+                <th className="p-3 text-center">Hadir</th>
+                <th className="p-3 text-center">Terlambat</th>
+                <th className="p-3 text-right">Gaji Kotor</th>
+                <th className="p-3 text-right">Potongan Absen</th>
+                <th className="p-3 text-right">Estimasi Bersih</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {users.map((u) => {
+                const userAtts = attendances.filter((a) => a.user_id === u.id && !a.is_paid);
+                const daysWorked = userAtts.length;
+                const totalLateMins = userAtts.reduce((s, a) => s + (a.late_minutes || 0), 0);
+                const gross = daysWorked * (u.daily_wage || 0);
+                const net = userAtts.reduce((s, a) => s + (a.calculated_wage || 0), 0);
+                const cut = Math.max(0, gross - net);
+                return (
+                  <tr key={u.id} className="hover:bg-slate-50/70">
+                    <td className="p-3">
+                      <div className="font-bold text-slate-900">{u.name}</div>
+                      <div className="text-[10px] text-slate-400 uppercase">{u.role} &bull; Denda Rp {(u.late_penalty_hourly || 0).toLocaleString('id-ID')}/jam</div>
+                    </td>
+                    <td className="p-3 text-right font-mono tabular-nums text-slate-700">
+                      Rp {(u.daily_wage || 0).toLocaleString('id-ID')}
+                    </td>
+                    <td className="p-3 text-center font-bold tabular-nums">{daysWorked} hr</td>
+                    <td className="p-3 text-center font-mono text-rose-600 tabular-nums">
+                      {totalLateMins > 0 ? `${totalLateMins} mnt` : '-'}
+                    </td>
+                    <td className="p-3 text-right font-mono tabular-nums text-slate-800">
+                      Rp {gross.toLocaleString('id-ID')}
+                    </td>
+                    <td className="p-3 text-right font-mono tabular-nums font-bold text-rose-600">
+                      - Rp {cut.toLocaleString('id-ID')}
+                    </td>
+                    <td className="p-3 text-right font-mono tabular-nums font-black text-slate-900">
+                      Rp {net.toLocaleString('id-ID')}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Daftar Slip Gaji dari Akuntan untuk Diedit / Di-Approve / Dikembalikan */}
+        <div className="space-y-3 pt-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Pengajuan Slip Gaji dari Akuntan ({payrollSlips.length})
+          </h4>
+          {payrollSlips.length === 0 ? (
+            <div className="p-6 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
+              Belum ada pengajuan slip gaji dari Akuntan. Data kalkulasi di atas akan masuk ke sini setelah Akuntan memproses Payroll.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {payrollSlips.map((slip) => {
+                const isEditing = editingSlipId === slip.id;
+                const previewNet = Math.max(0, editBaseWages - editDeductions);
+                return (
+                  <div key={slip.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3 text-xs">
+                    <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5">
+                      <div>
+                        <div className="font-bold text-sm text-slate-900">{slip.user_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {slip.period} &bull; {slip.total_days_worked} hari kerja &bull; Telat {slip.total_late_minutes} mnt
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase border ${
+                          slip.approval_status === 'APPROVED_OWNER'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : slip.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                              ? 'bg-rose-100 text-rose-800 border-rose-300'
+                              : 'bg-amber-100 text-amber-800 border-amber-300'
+                        }`}
+                      >
+                        {slip.approval_status === 'APPROVED_OWNER'
+                          ? 'Disetujui Owner'
+                          : slip.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                            ? 'Dikembalikan ke Akuntan'
+                            : 'Menunggu Owner'}
+                      </span>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="space-y-2.5 bg-white p-3 rounded-xl border border-slate-200">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold text-slate-600 mb-1">Gaji Pokok (Rp):</label>
+                            <RupiahInput
+                              value={editBaseWages}
+                              onChange={setEditBaseWages}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-xs font-bold text-right"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold text-rose-600 mb-1">Potongan Absen (Rp):</label>
+                            <RupiahInput
+                              value={editDeductions}
+                              onChange={setEditDeductions}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono text-xs font-bold text-rose-700 text-right"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-600 mb-1">Catatan Owner untuk Akuntan:</label>
+                          <input
+                            type="text"
+                            value={editOwnerNote}
+                            onChange={(e) => setEditOwnerNote(e.target.value)}
+                            placeholder="Opsional: alasan koreksi / revisi..."
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between pt-1 font-bold text-slate-900">
+                          <span>Gaji Bersih Baru:</span>
+                          <span className="font-mono text-sm">Rp {previewNet.toLocaleString('id-ID')}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                base_wages: editBaseWages,
+                                deductions: editDeductions,
+                                approval_status: 'APPROVED_OWNER',
+                                owner_note: editOwnerNote.trim() || undefined,
+                                ownerName: ownerUser?.name || 'Owner',
+                              });
+                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                              setEditingSlipId(null);
+                              setPayrollFeedback(`Slip gaji ${slip.user_name} diperbarui & disetujui.`);
+                            }}
+                            className="flex-1 py-1.5 px-3 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
+                          >
+                            Simpan &amp; Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                base_wages: editBaseWages,
+                                deductions: editDeductions,
+                                approval_status: 'RETURNED_TO_ACCOUNTANT',
+                                owner_note: editOwnerNote.trim() || 'Perlu revisi perhitungan oleh Akuntan',
+                                ownerName: ownerUser?.name || 'Owner',
+                              });
+                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                              setEditingSlipId(null);
+                              setPayrollFeedback(`Slip gaji ${slip.user_name} dikembalikan ke Akuntan.`);
+                            }}
+                            className="flex-1 py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                          >
+                            Kembalikan ke Akuntan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSlipId(null)}
+                            className="py-1.5 px-3 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="space-y-1 font-mono text-[11px]">
+                          <div className="flex justify-between text-slate-600">
+                            <span>Gaji Pokok ({slip.total_days_worked} hari):</span>
+                            <span className="font-semibold text-slate-900">Rp {slip.base_wages.toLocaleString('id-ID')}</span>
+                          </div>
+                          <div className="flex justify-between text-rose-600">
+                            <span>Potongan Absen / Telat:</span>
+                            <span className="font-bold">- Rp {slip.deductions.toLocaleString('id-ID')}</span>
+                          </div>
+                          <div className="flex justify-between pt-1.5 border-t border-slate-200 text-xs font-black text-slate-900">
+                            <span>Total Diterima:</span>
+                            <span>Rp {slip.net_payout.toLocaleString('id-ID')}</span>
+                          </div>
+                        </div>
+
+                        {slip.owner_note && (
+                          <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                            <strong>Catatan Owner:</strong> {slip.owner_note}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSlipId(slip.id);
+                              setEditBaseWages(slip.base_wages);
+                              setEditDeductions(slip.deductions);
+                              setEditOwnerNote(slip.owner_note || '');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold cursor-pointer"
+                          >
+                            Edit Gaji / Potongan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                base_wages: slip.base_wages,
+                                deductions: slip.deductions,
+                                approval_status: 'APPROVED_OWNER',
+                                owner_note: slip.owner_note,
+                                ownerName: ownerUser?.name || 'Owner',
+                              });
+                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                              setPayrollFeedback(`Slip gaji ${slip.user_name} disetujui.`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                base_wages: slip.base_wages,
+                                deductions: slip.deductions,
+                                approval_status: 'RETURNED_TO_ACCOUNTANT',
+                                owner_note: slip.owner_note || 'Dikembalikan oleh Owner untuk ditinjau Akuntan',
+                                ownerName: ownerUser?.name || 'Owner',
+                              });
+                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                              setPayrollFeedback(`Slip gaji ${slip.user_name} dikembalikan ke Akuntan.`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                          >
+                            Kembalikan ke Akuntan
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

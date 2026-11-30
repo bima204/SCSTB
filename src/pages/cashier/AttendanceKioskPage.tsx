@@ -17,17 +17,36 @@ import { User, Attendance } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
 
-export const AttendanceKioskPage: React.FC = () => {
+interface AttendanceKioskPageProps {
+  currentUser?: User;
+}
+
+export const AttendanceKioskPage: React.FC<AttendanceKioskPageProps> = ({ currentUser }) => {
   const users = mockDatabaseService.getUsers().filter((u) => u.role !== 'owner');
   const shifts = mockDatabaseService.getShifts();
   const [attendances, setAttendances] = useState<Attendance[]>(() =>
     mockDatabaseService.getAttendances()
   );
 
-  const [activeTab, setActiveTab] = useState<'record' | 'recap'>('recap');
-  const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id || '');
+  const initialUserId =
+    currentUser && currentUser.role !== 'owner'
+      ? currentUser.id
+      : users[0]?.id || '';
+
+  const getSuggestedAction = (userId: string, list: Attendance[]): 'CLOCK_IN' | 'CLOCK_OUT' => {
+    const today = new Date().toISOString().split('T')[0];
+    const todayRec = list.find((a) => a.user_id === userId && a.date === today);
+    return todayRec && !todayRec.clock_out_time ? 'CLOCK_OUT' : 'CLOCK_IN';
+  };
+
+  const [activeTab, setActiveTab] = useState<'record' | 'recap'>(
+    currentUser && currentUser.role !== 'owner' ? 'record' : 'recap'
+  );
+  const [selectedUserId, setSelectedUserId] = useState<string>(initialUserId);
   const [capturedPhoto, setCapturedPhoto] = useState<string>('');
-  const [actionType, setActionType] = useState<'CLOCK_IN' | 'CLOCK_OUT'>('CLOCK_IN');
+  const [actionType, setActionType] = useState<'CLOCK_IN' | 'CLOCK_OUT'>(() =>
+    getSuggestedAction(initialUserId, attendances)
+  );
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Photo preview modal state
@@ -42,7 +61,14 @@ export const AttendanceKioskPage: React.FC = () => {
 
   const [searchFilter, setSearchFilter] = useState('');
 
-  const selectedUser = users.find((u) => u.id === selectedUserId) || users[0];
+  const isPersonalMode = Boolean(currentUser && currentUser.role !== 'owner');
+  const selectedUser = isPersonalMode
+    ? currentUser!
+    : users.find((u) => u.id === selectedUserId) || users[0];
+
+  const visibleAttendances = isPersonalMode
+    ? attendances.filter((a) => a.user_id === currentUser!.id)
+    : attendances;
 
   const handleProcessAttendance = () => {
     if (!selectedUser) return;
@@ -88,11 +114,13 @@ export const AttendanceKioskPage: React.FC = () => {
     }
 
     setCapturedPhoto('');
-    setAttendances(mockDatabaseService.getAttendances());
+    const updatedList = mockDatabaseService.getAttendances();
+    setAttendances(updatedList);
+    setActionType(getSuggestedAction(selectedUser.id, updatedList));
     setActiveTab('recap');
   };
 
-  const filteredAttendances = attendances.filter((a) => {
+  const filteredAttendances = visibleAttendances.filter((a) => {
     if (!searchFilter.trim()) return true;
     const q = searchFilter.toLowerCase();
     return (
@@ -129,7 +157,7 @@ export const AttendanceKioskPage: React.FC = () => {
               }`}
             >
               <ImageIcon className="w-3.5 h-3.5 text-lime-600" />
-              <span>Rekap Foto &amp; Waktu ({attendances.length})</span>
+              <span>Rekap Foto &amp; Waktu ({visibleAttendances.length})</span>
             </button>
             <button
               type="button"
@@ -341,42 +369,58 @@ export const AttendanceKioskPage: React.FC = () => {
             <div className="p-6 rounded-3xl border border-slate-200/90 bg-white shadow-sm space-y-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  1. Pilih Karyawan
+                  {isPersonalMode ? '1. Akun Presensi Pribadi' : '1. Pilih Karyawan'}
                 </label>
-                <div className="space-y-2">
-                  {users.map((u) => {
-                    const shift = shifts.find((s) => s.id === u.shift_id);
-                    const isSelected = u.id === selectedUserId;
-                    return (
-                      <div
-                        key={u.id}
-                        onClick={() => {
-                          setSelectedUserId(u.id);
-                          setCapturedPhoto('');
-                        }}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                          isSelected
-                            ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                            : 'border-slate-200 bg-slate-50/60 hover:bg-white hover:border-slate-300 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0 pr-2">
-                          <div className="font-semibold text-xs truncate">{u.name}</div>
-                          <div className={`text-[11px] truncate capitalize ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
-                            {u.role} &bull; {shift?.shift_name || 'Shift Pagi'}
+                {isPersonalMode ? (
+                  <div className="p-3.5 rounded-2xl border border-slate-900 bg-slate-900 text-white flex items-center justify-between">
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs truncate">{currentUser!.name}</div>
+                      <div className="text-[11px] text-slate-300 capitalize">
+                        {currentUser!.role} &bull;{' '}
+                        {shifts.find((s) => s.id === currentUser!.shift_id)?.shift_name || 'Shift Pagi (08:00 - 16:00)'}
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-lime-400 text-lime-950 uppercase shrink-0">
+                      Privat
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {users.map((u) => {
+                      const shift = shifts.find((s) => s.id === u.shift_id);
+                      const isSelected = u.id === selectedUserId;
+                      return (
+                        <div
+                          key={u.id}
+                          onClick={() => {
+                            setSelectedUserId(u.id);
+                            setActionType(getSuggestedAction(u.id, attendances));
+                            setCapturedPhoto('');
+                          }}
+                          className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+                            isSelected
+                              ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                              : 'border-slate-200 bg-slate-50/60 hover:bg-white hover:border-slate-300 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="font-semibold text-xs truncate">{u.name}</div>
+                            <div className={`text-[11px] truncate capitalize ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
+                              {u.role} &bull; {shift?.shift_name || 'Shift Pagi'}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-medium ${
+                              isSelected ? 'bg-slate-800 text-slate-200' : 'bg-white border border-slate-200 text-slate-600'
+                            }`}>
+                              Rp {u.daily_wage.toLocaleString('id-ID')}
+                            </span>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-medium ${
-                            isSelected ? 'bg-slate-800 text-slate-200' : 'bg-white border border-slate-200 text-slate-600'
-                          }`}>
-                            Rp {u.daily_wage.toLocaleString('id-ID')}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-100">

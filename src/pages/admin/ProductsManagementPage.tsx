@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Product, User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { RupiahInput } from '../../components/common/RupiahInput';
 
 interface ProductsManagementPageProps {
   currentUser: User;
@@ -174,7 +175,7 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>+ Tambah Produk Baru</span>
+              <span>Tambah Produk Baru</span>
             </button>
           )}
         </div>
@@ -483,12 +484,9 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     HPP / Biaya Beli Dasar (Rp)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="500"
+                  <RupiahInput
                     value={costPrice}
-                    onChange={(e) => setCostPrice(Number(e.target.value))}
+                    onChange={setCostPrice}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right focus:outline-none focus:border-slate-800"
                   />
                 </div>
@@ -496,13 +494,10 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Harga Jual Kasir (Rp) *
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="500"
+                  <RupiahInput
                     required
                     value={sellingPrice}
-                    onChange={(e) => setSellingPrice(Number(e.target.value))}
+                    onChange={setSellingPrice}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-800"
                   />
                 </div>

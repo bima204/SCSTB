@@ -3,6 +3,7 @@ import { Receipt, ArrowRight, CheckCircle2, AlertTriangle, ShieldCheck, Filter, 
 import { User, PaymentMethod, PurchaseAndExpense } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
+import { RupiahInput } from '../../components/common/RupiahInput';
 
 interface QuickExpensePageProps {
   currentUser: User;
@@ -100,7 +101,7 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            + Form Pengajuan
+            Form Pengajuan
           </button>
           <button
             type="button"
@@ -201,14 +202,11 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
               <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
                 Nominal Biaya (Rp) <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="number"
-                min="1000"
-                step="1000"
+              <RupiahInput
                 required
                 value={amount}
-                onChange={(e) => setAmount(Number(e.target.value))}
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-sm font-bold text-zinc-900 dark:text-zinc-100 font-mono tabular-nums focus:outline-none focus:border-zinc-900"
+                onChange={setAmount}
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-sm font-bold text-zinc-900 dark:text-zinc-100 font-mono tabular-nums text-right focus:outline-none focus:border-zinc-900"
               />
             </div>
 

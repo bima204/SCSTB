@@ -3,6 +3,7 @@ import { ShoppingBag, Plus, Trash2, ArrowRight, ShieldCheck, CheckCircle2, Alert
 import { User, PaymentMethod, Product } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
+import { RupiahInput } from '../../components/common/RupiahInput';
 import { ProductManagementModal } from '../../components/products/ProductManagementModal';
 
 interface PurchaseReceivePageProps {
@@ -197,7 +198,47 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
       )}
 
       {activeTab === 'purchase' ? (
-        <form onSubmit={handleSavePurchase} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="space-y-5">
+          {/* Rekap Kebutuhan Dana Belanja Supplier (untuk diajukan ke Akuntan) */}
+          {(() => {
+            const activeOrders = mockDatabaseService
+              .getKitchenOrders()
+              .filter((o) => o.status === 'REQUESTED' || o.status === 'SHOPPING');
+            const totalOrderFund = activeOrders.reduce((s, o) => s + o.total_estimated_cost, 0);
+            const pendingPurchases = mockDatabaseService
+              .getPurchasesAndExpenses()
+              .filter((p) => p.transaction_type === 'PURCHASE' && p.status === 'PENDING');
+            const totalPendingPurchase = pendingPurchases.reduce((s, p) => s + p.total_amount, 0);
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Kebutuhan Dana Belanja Dapur MBG ({activeOrders.length} Pesanan)
+                    </span>
+                    <div className="text-lg font-black text-slate-900 font-mono mt-0.5">
+                      Rp {totalOrderFund.toLocaleString('id-ID')}
+                    </div>
+                    <p className="text-[11px] text-slate-500">Estimasi modal belanja ke supplier</p>
+                  </div>
+                </div>
+                <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/70 shadow-2xs flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                      Nota Supplier Menunggu Pencairan Akuntan ({pendingPurchases.length})
+                    </span>
+                    <div className="text-lg font-black text-amber-900 font-mono mt-0.5">
+                      Rp {totalPendingPurchase.toLocaleString('id-ID')}
+                    </div>
+                    <p className="text-[11px] text-amber-700">Menunggu verifikasi nota &amp; foto fisik</p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <form onSubmit={handleSavePurchase} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Details & Items (7 Cols) */}
           <div className="lg:col-span-7 space-y-4">
             <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 shadow-xs space-y-4">
@@ -318,7 +359,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white shadow-xs transition-all cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>+ Tambah Baris</span>
+                    <span>Tambah Baris</span>
                   </button>
                 </div>
               </div>
@@ -358,12 +399,9 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
 
                       <div className="sm:w-36">
                         <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">Biaya Satuan (Rp)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          step="500"
+                        <RupiahInput
                           value={item.unitCost}
-                          onChange={(e) => handleItemChange(idx, 'unitCost', e.target.value)}
+                          onChange={(val) => handleItemChange(idx, 'unitCost', val)}
                           className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 font-mono text-right"
                         />
                       </div>
@@ -449,7 +487,8 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
               )}
             </div>
           </div>
-        </form>
+          </form>
+        </div>
       ) : (
         /* Tab 2: Stock Adjustment (Damaged / Expired Goods) */
         <div className="max-w-2xl mx-auto p-6 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 shadow-xs space-y-5">

@@ -197,6 +197,77 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   display: none;
 }
 
+/* ==========================================================================
+   Clean Dark Mode Surface & Typography Overrides (excludes A4 PDF paper)
+   ========================================================================== */
+html.dark body {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+
+html.dark .bg-white:not(.a4-paper-preview):not(#print-sheet-portal *):not(.login-page-light *) {
+  background-color: #18181b !important;
+}
+
+html.dark .bg-slate-50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-slate-50\/70:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-slate-50\/60:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-slate-50\/50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  background-color: #1f1f23 !important;
+}
+
+html.dark .bg-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  background-color: #27272a !important;
+}
+
+html.dark .bg-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  background-color: #27272a !important;
+  border-color: #3f3f46 !important;
+}
+
+html.dark .text-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-zinc-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  color: #f4f4f5 !important;
+}
+
+html.dark .text-slate-800:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-slate-700:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  color: #e4e4e7 !important;
+}
+
+html.dark .text-slate-600:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-slate-500:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  color: #a1a1aa !important;
+}
+
+html.dark .text-slate-400:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  color: #71717a !important;
+}
+
+html.dark .border-slate-200:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-slate-200\/90:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-slate-200\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+  border-color: #27272a !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]):not(.login-page-light *),
+html.dark select:not(.login-page-light *),
+html.dark textarea:not(.login-page-light *) {
+  background-color: #18181b !important;
+  color: #f4f4f5 !important;
+  border-color: #3f3f46 !important;
+}
+
+html.dark .hover\:bg-slate-50:not(.login-page-light *):hover,
+html.dark .hover\:bg-slate-100:not(.login-page-light *):hover {
+  background-color: #27272a !important;
+}
+
+.login-page-light {
+  color-scheme: light;
+}
+
 @media print {
   @page {
     size: A4 portrait;

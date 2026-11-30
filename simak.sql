@@ -261,7 +261,7 @@ CREATE TABLE `users` (
   `name` varchar(100) NOT NULL,
   `email` varchar(100) NOT NULL,
   `role` enum('admin','cashier','accountant','owner') NOT NULL,
-  `pin_code` varchar(6) NOT NULL,
+  `pin_code` varchar(32) NOT NULL,
   `shift_id` varchar(36) DEFAULT NULL,
   `daily_wage` decimal(15,2) NOT NULL DEFAULT 100000.00,
   `late_penalty_hourly` decimal(15,2) NOT NULL DEFAULT 20000.00,
@@ -274,10 +274,10 @@ CREATE TABLE `users` (
 --
 
 INSERT INTO `users` (`id`, `name`, `email`, `role`, `pin_code`, `shift_id`, `daily_wage`, `late_penalty_hourly`, `is_active`, `created_at`) VALUES
-('usr-accountant-1', 'Dewi Lestari, SE', 'accountant@simak.local', 'accountant', '654321', 'shift-pagi', 150000.00, 30000.00, 1, '2026-11-24 05:25:35'),
-('usr-admin-1', 'Bambang Sudiro', 'admin@simak.local', 'admin', '112233', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
-('usr-cashier-1', 'Siti Rahmawati', 'cashier@simak.local', 'cashier', '123456', 'shift-pagi', 100000.00, 20000.00, 1, '2026-11-24 05:25:35'),
-('usr-owner-1', 'Hendra Gunawan', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00, 1, '2026-11-24 05:25:35');
+('usr-accountant-1', 'Karina', 'accountant@simak.local', 'accountant', '202511003AK', 'shift-pagi', 150000.00, 30000.00, 1, '2026-11-24 05:25:35'),
+('usr-admin-1', 'Diki (Admin Gudang)', 'diki@simak.local', 'admin', '202511001AG', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
+('usr-admin-2', 'Sodik (Distribusi)', 'sodik@simak.local', 'admin', '202511002AP', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
+('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00, 1, '2026-11-24 05:25:35');
 
 --
 -- Indexes for dumped tables
@@ -425,6 +425,104 @@ ALTER TABLE `stock_movements`
 --
 ALTER TABLE `users`
   ADD CONSTRAINT `fk_users_shift` FOREIGN KEY (`shift_id`) REFERENCES `shifts` (`id`) ON DELETE SET NULL;
+
+-- --------------------------------------------------------
+
+--
+-- Struktur dari tabel `delivery_orders`
+--
+
+CREATE TABLE IF NOT EXISTS `delivery_orders` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `do_number` varchar(64) NOT NULL UNIQUE,
+  `sale_id` varchar(64) DEFAULT NULL,
+  `sale_receipt_number` varchar(64) DEFAULT NULL,
+  `customer_name` varchar(150) NOT NULL,
+  `customer_phone` varchar(50) DEFAULT NULL,
+  `shipping_address` text NOT NULL,
+  `driver_name` varchar(100) DEFAULT NULL,
+  `vehicle_number` varchar(40) DEFAULT NULL,
+  `delivery_date` varchar(20) NOT NULL,
+  `status` enum('PENDING','SHIPPED','DELIVERED') NOT NULL DEFAULT 'SHIPPED',
+  `is_standalone` tinyint(1) NOT NULL DEFAULT 0,
+  `revision_count` int(11) NOT NULL DEFAULT 0,
+  `revised_at` varchar(40) DEFAULT NULL,
+  `delivery_photo_url` longtext DEFAULT NULL,
+  `delivered_at` varchar(40) DEFAULT NULL,
+  `delivered_by` varchar(100) DEFAULT NULL,
+  `items_json` longtext NOT NULL,
+  `notes` text DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp()
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Struktur dari tabel `delivery_complaints`
+--
+
+CREATE TABLE IF NOT EXISTS `delivery_complaints` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `do_number` varchar(64) NOT NULL,
+  `issue_type` enum('KURANG','RUSAK','SALAH_KIRIM','MINTA_GANTI','LAINNYA') NOT NULL,
+  `item_name` varchar(150) NOT NULL,
+  `qty_affected` int(11) NOT NULL DEFAULT 1,
+  `description` text NOT NULL,
+  `photo_url` longtext DEFAULT NULL,
+  `reported_by` varchar(100) NOT NULL,
+  `reported_at` varchar(40) NOT NULL,
+  `status` enum('OPEN','RESOLVED') NOT NULL DEFAULT 'OPEN',
+  `loss_amount` decimal(15,2) DEFAULT 0.00,
+  `resolution_note` text DEFAULT NULL,
+  `resolved_by` varchar(100) DEFAULT NULL,
+  `resolved_at` varchar(40) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Struktur dari tabel `kitchen_orders`
+--
+
+CREATE TABLE IF NOT EXISTS `kitchen_orders` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `order_number` varchar(64) NOT NULL UNIQUE,
+  `kitchen_name` varchar(150) NOT NULL,
+  `kitchen_phone` varchar(50) DEFAULT NULL,
+  `kitchen_address` text NOT NULL,
+  `week_label` varchar(100) NOT NULL,
+  `delivery_target_date` varchar(20) NOT NULL,
+  `items_json` longtext NOT NULL,
+  `total_estimated_cost` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `total_selling_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `status` enum('REQUESTED','SHOPPING','SHIPPED','INVOICED') NOT NULL DEFAULT 'REQUESTED',
+  `linked_do_number` varchar(64) DEFAULT NULL,
+  `linked_invoice_number` varchar(64) DEFAULT NULL,
+  `notes` text DEFAULT NULL,
+  `created_by` varchar(100) NOT NULL,
+  `created_at` varchar(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Struktur dari tabel `payroll_slips`
+--
+
+CREATE TABLE IF NOT EXISTS `payroll_slips` (
+  `id` varchar(64) NOT NULL PRIMARY KEY,
+  `period` varchar(60) NOT NULL,
+  `user_id` varchar(64) NOT NULL,
+  `user_name` varchar(100) NOT NULL,
+  `role` varchar(30) NOT NULL,
+  `total_days_worked` int(11) NOT NULL DEFAULT 0,
+  `total_late_days` int(11) NOT NULL DEFAULT 0,
+  `total_late_minutes` int(11) NOT NULL DEFAULT 0,
+  `base_wages` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `deductions` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `net_payout` decimal(15,2) NOT NULL DEFAULT 0.00,
+  `payment_date` varchar(40) NOT NULL,
+  `attendance_ids_json` text NOT NULL,
+  `approval_status` enum('PENDING_OWNER','APPROVED_OWNER','RETURNED_TO_ACCOUNTANT') NOT NULL DEFAULT 'PENDING_OWNER',
+  `owner_note` text DEFAULT NULL,
+  `approved_by` varchar(100) DEFAULT NULL,
+  `approved_at` varchar(40) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 COMMIT;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;

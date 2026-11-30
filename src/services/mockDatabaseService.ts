@@ -10,6 +10,8 @@ import {
   JournalEntry,
   PayrollSlip,
   DeliveryOrder,
+  DeliveryComplaint,
+  KitchenOrder,
 } from '../types/accounting';
 import {
   calculateMovingAverageHPP,
@@ -32,11 +34,10 @@ const INITIAL_SHIFTS: Shift[] = [
 ];
 
 const INITIAL_USERS: User[] = [
-  { id: 'usr-admin-1', name: 'Diki (Admin Gudang)', email: 'diki@simak.local', role: 'admin', pin_code: '112233', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
-  { id: 'usr-admin-2', name: 'Sodik (Logistik & Pengiriman)', email: 'sodik@simak.local', role: 'admin', pin_code: '445566', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
-  { id: 'usr-cashier-1', name: 'Siti Rahmawati', email: 'cashier@simak.local', role: 'cashier', pin_code: '123456', shift_id: 'shift-pagi', daily_wage: 100000, late_penalty_hourly: 20000, is_active: true },
-  { id: 'usr-accountant-1', name: 'Dewi Lestari, SE', email: 'accountant@simak.local', role: 'accountant', pin_code: '654321', shift_id: 'shift-pagi', daily_wage: 150000, late_penalty_hourly: 30000, is_active: true },
-  { id: 'usr-owner-1', name: 'Hendra Gunawan', email: 'owner@simak.local', role: 'owner', pin_code: '999888', daily_wage: 0, late_penalty_hourly: 0, is_active: true },
+  { id: 'usr-admin-1', name: 'Diki (Admin Gudang)', email: 'diki@simak.local', role: 'admin', pin_code: '202511001AG', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
+  { id: 'usr-admin-2', name: 'Sodik (Distribusi)', email: 'sodik@simak.local', role: 'admin', pin_code: '202511002AP', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
+  { id: 'usr-accountant-1', name: 'Karina', email: 'accountant@simak.local', role: 'accountant', pin_code: '202511003AK', shift_id: 'shift-pagi', daily_wage: 150000, late_penalty_hourly: 30000, is_active: true },
+  { id: 'usr-owner-1', name: 'Denny Yulloh', email: 'owner@simak.local', role: 'owner', pin_code: '999888', daily_wage: 0, late_penalty_hourly: 0, is_active: true },
 ];
 
 const INITIAL_COA: ChartOfAccount[] = [
@@ -87,8 +88,17 @@ function setStored<T>(key: string, val: T): void {
 export const mockDatabaseService = {
   // Current active user
   getCurrentUser(): User {
-    const defaultUser = INITIAL_USERS[0];
-    return getStored<User>('CURRENT_USER', defaultUser);
+    const users = this.getUsers();
+    const defaultUser = users[0] || INITIAL_USERS[0];
+    const stored = getStored<User>('CURRENT_USER', defaultUser);
+    const matched = users.find((u) => u.id === stored.id);
+    if (matched) {
+      if (matched.name !== stored.name || matched.pin_code !== stored.pin_code || matched.role !== stored.role) {
+        this.setCurrentUser(matched);
+      }
+      return matched;
+    }
+    return defaultUser;
   },
 
   setCurrentUser(user: User): void {
@@ -97,7 +107,35 @@ export const mockDatabaseService = {
 
   // USERS & ROLE MANAGEMENT (Admin Privilege)
   getUsers(): User[] {
-    return getStored<User[]>('USERS', INITIAL_USERS);
+    const stored = getStored<User[]>('USERS', INITIAL_USERS);
+    const legacyPinMap: Record<string, { oldPin: string; newPin: string }> = {
+      'usr-admin-1': { oldPin: '112233', newPin: '202511001AG' },
+      'usr-admin-2': { oldPin: '445566', newPin: '202511002AP' },
+      'usr-accountant-1': { oldPin: '654321', newPin: '202511003AK' },
+    };
+    const legacyNameMap: Record<string, { oldName: string; newName: string }> = {
+      'usr-accountant-1': { oldName: 'Dewi Lestari, SE', newName: 'Karina' },
+      'usr-owner-1': { oldName: 'Hendra Gunawan', newName: 'Denny Yulloh' },
+    };
+    let changed = false;
+    const migrated = stored.map((u) => {
+      let next = u;
+      const pinRule = legacyPinMap[u.id];
+      if (pinRule && next.pin_code === pinRule.oldPin) {
+        changed = true;
+        next = { ...next, pin_code: pinRule.newPin };
+      }
+      const nameRule = legacyNameMap[u.id];
+      if (nameRule && next.name === nameRule.oldName) {
+        changed = true;
+        next = { ...next, name: nameRule.newName };
+      }
+      return next;
+    });
+    if (changed) {
+      setStored('USERS', migrated);
+    }
+    return migrated;
   },
 
   addUser(newUser: Omit<User, 'id'>): User {
@@ -108,6 +146,13 @@ export const mockDatabaseService = {
     };
     users.push(created);
     setStored('USERS', users);
+
+    fetch('/api/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(created),
+    }).catch(() => {});
+
     return created;
   },
 
@@ -122,6 +167,13 @@ export const mockDatabaseService = {
     if (cur.id === userId) {
       this.setCurrentUser(users[idx]);
     }
+
+    fetch(`/api/users/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).catch(() => {});
+
     return users[idx];
   },
 
@@ -133,6 +185,11 @@ export const mockDatabaseService = {
 
     const filtered = users.filter((u) => u.id !== userId);
     setStored('USERS', filtered);
+
+    fetch(`/api/users/${userId}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+
     return { success: true, message: `Akun ${target.name} berhasil dihapus.` };
   },
 
@@ -145,8 +202,8 @@ export const mockDatabaseService = {
     if (user.pin_code !== currentPin) {
       return { success: false, message: 'PIN lama Anda tidak cocok!' };
     }
-    if (newPin.length !== 6 || !/^\d{6}$/.test(newPin)) {
-      return { success: false, message: 'PIN baru harus berupa 6 digit angka!' };
+    if (newPin.trim().length < 4 || newPin.trim().length > 32) {
+      return { success: false, message: 'PIN baru harus 4–32 karakter!' };
     }
 
     user.pin_code = newPin;
@@ -160,7 +217,7 @@ export const mockDatabaseService = {
     }
 
     // Try async push to backend if available
-    fetch(`http://localhost:3001/api/users/${userId}/pin`, {
+    fetch(`/api/users/${userId}/pin`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ current_pin: currentPin, new_pin: newPin }),
@@ -201,13 +258,13 @@ export const mockDatabaseService = {
 
     // Sync with backend API
     if (isNew) {
-      fetch('http://localhost:3001/api/products', {
+      fetch('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product),
       }).catch(() => {});
     } else {
-      fetch(`http://localhost:3001/api/products/${product.id}`, {
+      fetch(`/api/products/${product.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product),
@@ -223,7 +280,7 @@ export const mockDatabaseService = {
     }
     setStored('PRODUCTS', filtered);
 
-    fetch(`http://localhost:3001/api/products/${productId}`, {
+    fetch(`/api/products/${productId}`, {
       method: 'DELETE',
     }).catch(() => {});
 
@@ -482,13 +539,141 @@ export const mockDatabaseService = {
     this.addJournals(journals);
   },
 
+  // Settle Customer Receivable (Piutang Dapur MBG 1-103)
+  settleCustomerReceivable(saleId: string, paymentMethod: 'CASH' | 'BANK', user: User): Sale | null {
+    const sales = this.getSales();
+    const idx = sales.findIndex((s) => s.id === saleId);
+    if (idx === -1) return null;
+
+    const sale = sales[idx];
+    if (sale.payment_status === 'PAID') return sale;
+
+    const updated: Sale = {
+      ...sale,
+      payment_status: 'PAID',
+      paid_amount: sale.grand_total,
+      change_amount: 0,
+    };
+    sales[idx] = updated;
+    setStored('SALES', sales);
+
+    fetch(`/api/sales/${saleId}/settle`, { method: 'POST' }).catch(() => {});
+
+    const payRef = `RCV-${Date.now().toString().slice(-6)}`;
+    const date = new Date().toISOString();
+    const cashAccount = paymentMethod === 'CASH' ? '1-101' : '1-102';
+
+    this.addJournals([
+      {
+        id: `gl-rcv-${saleId}-dr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'SALE',
+        source_document_id: saleId,
+        account_code: cashAccount,
+        account_name: COA_MAP[cashAccount],
+        debit: sale.grand_total,
+        credit: 0,
+        description: `Pelunasan Piutang ${sale.customer_name || 'Dapur MBG'} (#${sale.receipt_number})`,
+        status: 'APPROVED',
+        created_by: user.id,
+      },
+      {
+        id: `gl-rcv-${saleId}-cr`,
+        transaction_number: payRef,
+        transaction_date: date,
+        source_document_type: 'SALE',
+        source_document_id: saleId,
+        account_code: '1-103',
+        account_name: COA_MAP['1-103'],
+        debit: 0,
+        credit: sale.grand_total,
+        description: `Penurunan Piutang Usaha Faktur #${sale.receipt_number}`,
+        status: 'APPROVED',
+        created_by: user.id,
+      },
+    ]);
+
+    return updated;
+  },
+
+  resolveDeliveryComplaint(
+    doNumber: string,
+    complaintId: string,
+    lossAmount: number,
+    resolutionNote: string,
+    user: User
+  ): DeliveryOrder | null {
+    const dos = this.getDeliveryOrders();
+    const doIdx = dos.findIndex((d) => d.do_number === doNumber);
+    if (doIdx === -1) return null;
+
+    const complaints = dos[doIdx].complaints || [];
+    const cIdx = complaints.findIndex((c) => c.id === complaintId);
+    if (cIdx === -1) return null;
+
+    complaints[cIdx] = {
+      ...complaints[cIdx],
+      status: 'RESOLVED',
+      loss_amount: Number(lossAmount) || 0,
+      resolution_note: resolutionNote,
+      resolved_by: user.name,
+      resolved_at: new Date().toISOString(),
+    };
+    dos[doIdx] = { ...dos[doIdx], complaints };
+    setStored('DELIVERY_ORDERS', dos);
+
+    fetch(`/api/delivery-complaints/${complaintId}/resolve`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(complaints[cIdx]),
+    }).catch(() => {});
+
+    if (lossAmount > 0) {
+      const ref = `CMP-${Date.now().toString().slice(-6)}`;
+      const date = new Date().toISOString();
+      this.addJournals([
+        {
+          id: `gl-cmp-${complaintId}-dr`,
+          transaction_number: ref,
+          transaction_date: date,
+          source_document_type: 'ADJUSTMENT',
+          source_document_id: complaintId,
+          account_code: '5-104',
+          account_name: COA_MAP['5-104'],
+          debit: lossAmount,
+          credit: 0,
+          description: `Beban Kerusakan/Selisih Keluhan ${doNumber} (${complaints[cIdx].item_name})`,
+          status: 'APPROVED',
+          created_by: user.id,
+        },
+        {
+          id: `gl-cmp-${complaintId}-cr`,
+          transaction_number: ref,
+          transaction_date: date,
+          source_document_type: 'ADJUSTMENT',
+          source_document_id: complaintId,
+          account_code: '1-104',
+          account_name: COA_MAP['1-104'],
+          debit: 0,
+          credit: lossAmount,
+          description: `Penyesuaian Persediaan Keluhan ${doNumber}`,
+          status: 'APPROVED',
+          created_by: user.id,
+        },
+      ]);
+    }
+
+    return dos[doIdx];
+  },
+
   // SALES (Bersih / Kosong di awal)
   getSales(): Sale[] {
     return getStored<Sale[]>('SALES', []);
   },
 
   createSale(params: {
-    items: { product: Product; quantity: number }[];
+    items: { product: Product; quantity: number; customUnitPrice?: number }[];
     paymentMethod: 'CASH' | 'QRIS' | 'CREDIT';
     paidAmount: number;
     user: User;
@@ -498,7 +683,10 @@ export const mockDatabaseService = {
     dueDate?: string;
     notes?: string;
   }): Sale {
-    const subtotal = params.items.reduce((acc, curr) => acc + curr.product.selling_price * curr.quantity, 0);
+    const subtotal = params.items.reduce(
+      (acc, curr) => acc + (curr.customUnitPrice ?? curr.product.selling_price) * curr.quantity,
+      0
+    );
     const totalCogs = params.items.reduce((acc, curr) => acc + curr.product.cost_price * curr.quantity, 0);
     const grandTotal = subtotal;
     const change = Math.max(0, params.paidAmount - grandTotal);
@@ -542,15 +730,18 @@ export const mockDatabaseService = {
       paid_amount: params.paidAmount,
       change_amount: change,
       total_cogs: totalCogs,
-      items: params.items.map((i) => ({
-        id: `si-${Date.now()}-${i.product.id}`,
-        product_id: i.product.id,
-        product_name: i.product.name,
-        quantity: i.quantity,
-        unit_price: i.product.selling_price,
-        unit_cogs: i.product.cost_price,
-        subtotal: i.product.selling_price * i.quantity,
-      })),
+      items: params.items.map((i) => {
+        const unitPrice = i.customUnitPrice ?? i.product.selling_price;
+        return {
+          id: `si-${Date.now()}-${i.product.id}`,
+          product_id: i.product.id,
+          product_name: i.product.name,
+          quantity: i.quantity,
+          unit_price: unitPrice,
+          unit_cogs: i.product.cost_price,
+          subtotal: unitPrice * i.quantity,
+        };
+      }),
       cashier_id: params.user.id,
       cashier_name: params.user.name,
       notes: (params as any).notes,
@@ -690,6 +881,107 @@ export const mockDatabaseService = {
     }
   },
 
+  markDeliveryOrderDelivered(doNumber: string, photoUrl: string, deliveredBy: string): DeliveryOrder | null {
+    const dos = this.getDeliveryOrders();
+    const index = dos.findIndex(
+      (x) => x.do_number.trim().toLowerCase() === doNumber.trim().toLowerCase()
+    );
+    if (index === -1) return null;
+
+    dos[index] = {
+      ...dos[index],
+      status: 'DELIVERED',
+      delivery_photo_url: photoUrl,
+      delivered_at: new Date().toISOString(),
+      delivered_by: deliveredBy,
+    };
+    setStored('DELIVERY_ORDERS', dos);
+    return dos[index];
+  },
+
+  addDeliveryComplaint(
+    doNumber: string,
+    complaint: Omit<DeliveryComplaint, 'id' | 'do_number' | 'reported_at' | 'status'>
+  ): DeliveryOrder | null {
+    const dos = this.getDeliveryOrders();
+    const index = dos.findIndex(
+      (x) => x.do_number.trim().toLowerCase() === doNumber.trim().toLowerCase()
+    );
+    if (index === -1) return null;
+
+    const newComplaint: DeliveryComplaint = {
+      ...complaint,
+      id: `cmp-${Date.now()}`,
+      do_number: dos[index].do_number,
+      reported_at: new Date().toISOString(),
+      status: 'OPEN',
+    };
+
+    const existingComplaints = dos[index].complaints || [];
+    dos[index] = {
+      ...dos[index],
+      complaints: [newComplaint, ...existingComplaints],
+    };
+    setStored('DELIVERY_ORDERS', dos);
+    return dos[index];
+  },
+
+  // KITCHEN ORDERS (Pesanan Mingguan Dapur MBG)
+  getKitchenOrders(): KitchenOrder[] {
+    return getStored<KitchenOrder[]>('KITCHEN_ORDERS', []);
+  },
+
+  createKitchenOrder(params: {
+    kitchenName: string;
+    kitchenPhone?: string;
+    kitchenAddress: string;
+    weekLabel: string;
+    deliveryTargetDate: string;
+    items: KitchenOrder['items'];
+    notes?: string;
+    createdBy: string;
+  }): KitchenOrder {
+    const orders = this.getKitchenOrders();
+    const totalEstimatedCost = params.items.reduce(
+      (sum, it) => sum + (it.estimated_cost || 0) * (it.quantity || 0),
+      0
+    );
+    const totalSellingAmount = params.items.reduce(
+      (sum, it) => sum + (it.selling_price || 0) * (it.quantity || 0),
+      0
+    );
+
+    const newOrder: KitchenOrder = {
+      id: `ko-${Date.now()}`,
+      order_number: `PO-MBG-${Date.now().toString().slice(-6)}`,
+      kitchen_name: params.kitchenName,
+      kitchen_phone: params.kitchenPhone || '-',
+      kitchen_address: params.kitchenAddress,
+      week_label: params.weekLabel,
+      delivery_target_date: params.deliveryTargetDate,
+      items: params.items,
+      total_estimated_cost: totalEstimatedCost,
+      total_selling_amount: totalSellingAmount,
+      status: 'REQUESTED',
+      notes: params.notes,
+      created_by: params.createdBy,
+      created_at: new Date().toISOString(),
+    };
+
+    orders.unshift(newOrder);
+    setStored('KITCHEN_ORDERS', orders);
+    return newOrder;
+  },
+
+  updateKitchenOrder(orderId: string, patch: Partial<KitchenOrder>): KitchenOrder | null {
+    const orders = this.getKitchenOrders();
+    const idx = orders.findIndex((o) => o.id === orderId);
+    if (idx === -1) return null;
+    orders[idx] = { ...orders[idx], ...patch };
+    setStored('KITCHEN_ORDERS', orders);
+    return orders[idx];
+  },
+
   // ATTENDANCES (Bersih / Kosong di awal)
   getAttendances(): Attendance[] {
     return getStored<Attendance[]>('ATTENDANCES', []);
@@ -784,6 +1076,7 @@ export const mockDatabaseService = {
         net_payout: netPayout,
         payment_date: date,
         attendance_ids: attList.map((a) => a.id),
+        approval_status: 'PENDING_OWNER',
       };
       payrollSlips.unshift(slip);
       totalPaid += netPayout;
@@ -832,6 +1125,35 @@ export const mockDatabaseService = {
     return { count: Object.keys(byUser).length, totalPaid };
   },
 
+  updatePayrollSlipByOwner(
+    slipId: string,
+    updates: {
+      base_wages: number;
+      deductions: number;
+      approval_status: 'APPROVED_OWNER' | 'RETURNED_TO_ACCOUNTANT';
+      owner_note?: string;
+      ownerName: string;
+    }
+  ): PayrollSlip | null {
+    const slips = this.getPayrollSlips();
+    const idx = slips.findIndex((s) => s.id === slipId);
+    if (idx === -1) return null;
+
+    const netPayout = Math.max(0, Number(updates.base_wages) - Number(updates.deductions));
+    slips[idx] = {
+      ...slips[idx],
+      base_wages: Number(updates.base_wages),
+      deductions: Number(updates.deductions),
+      net_payout: netPayout,
+      approval_status: updates.approval_status,
+      owner_note: updates.owner_note,
+      approved_by: updates.ownerName,
+      approved_at: new Date().toISOString(),
+    };
+    setStored('PAYROLL_SLIPS', slips);
+    return slips[idx];
+  },
+
   // GENERAL LEDGER (Bersih / Kosong di awal, akan terisi otomatis saat transaksi berjalan)
   getJournals(): JournalEntry[] {
     return getStored<JournalEntry[]>('JOURNALS', []);
@@ -863,25 +1185,29 @@ export const mockDatabaseService = {
         return false;
       }
 
-      const [dbUsers, dbProducts, dbTx, dbAtt] = await Promise.all([
+      const [dbUsers, dbProducts, dbTx, dbAtt, dbSales, dbJournals, dbMovements, dbDOs, dbKOs, dbSlips] = await Promise.all([
         apiClient.getUsers(),
         apiClient.getProducts(),
         apiClient.getPurchasesAndExpenses(),
         apiClient.getAttendances(),
+        apiClient.getSales(),
+        apiClient.getJournals(),
+        apiClient.getStockMovements(),
+        apiClient.getDeliveryOrders(),
+        apiClient.getKitchenOrders(),
+        apiClient.getPayrollSlips(),
       ]);
 
-      if (Array.isArray(dbUsers) && dbUsers.length > 0) {
-        setStored('USERS', dbUsers);
-      }
-      if (Array.isArray(dbProducts)) {
-        setStored('PRODUCTS', dbProducts);
-      }
-      if (Array.isArray(dbTx)) {
-        setStored('PURCHASES_EXPENSES', dbTx);
-      }
-      if (Array.isArray(dbAtt)) {
-        setStored('ATTENDANCES', dbAtt);
-      }
+      if (Array.isArray(dbUsers)) setStored('USERS', dbUsers);
+      if (Array.isArray(dbProducts)) setStored('PRODUCTS', dbProducts);
+      if (Array.isArray(dbTx)) setStored('PURCHASES_EXPENSES', dbTx);
+      if (Array.isArray(dbAtt)) setStored('ATTENDANCES', dbAtt);
+      if (Array.isArray(dbSales)) setStored('SALES', dbSales);
+      if (Array.isArray(dbJournals)) setStored('JOURNALS', dbJournals);
+      if (Array.isArray(dbMovements)) setStored('STOCK_MOVEMENTS', dbMovements);
+      if (Array.isArray(dbDOs)) setStored('DELIVERY_ORDERS', dbDOs);
+      if (Array.isArray(dbKOs)) setStored('KITCHEN_ORDERS', dbKOs);
+      if (Array.isArray(dbSlips)) setStored('PAYROLL_SLIPS', dbSlips);
       return true;
     } catch (err) {
       console.warn('Sync with MySQL server failed or server offline, using local state:', err);

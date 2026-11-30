@@ -40,7 +40,7 @@ CREATE TABLE `users` (
   `name` VARCHAR(100) NOT NULL,
   `email` VARCHAR(100) NOT NULL UNIQUE,
   `role` ENUM('admin', 'cashier', 'accountant', 'owner') NOT NULL,
-  `pin_code` VARCHAR(6) NOT NULL,
+  `pin_code` VARCHAR(32) NOT NULL,
   `shift_id` VARCHAR(36) NULL,
   `daily_wage` DECIMAL(15, 2) NOT NULL DEFAULT 100000.00,
   `late_penalty_hourly` DECIMAL(15, 2) NOT NULL DEFAULT 20000.00,
@@ -220,10 +220,10 @@ INSERT INTO `shifts` (`id`, `shift_name`, `start_time`, `end_time`, `grace_perio
 -- MASTER DATA: Users (Akun Resmi Sistem)
 -- ---------------------------------------------------------------------
 INSERT INTO `users` (`id`, `name`, `email`, `role`, `pin_code`, `shift_id`, `daily_wage`, `late_penalty_hourly`) VALUES
-('usr-admin-1', 'Bambang Sudiro', 'admin@simak.local', 'admin', '112233', 'shift-pagi', 130000.00, 25000.00),
-('usr-cashier-1', 'Siti Rahmawati', 'cashier@simak.local', 'cashier', '123456', 'shift-pagi', 100000.00, 20000.00),
-('usr-accountant-1', 'Dewi Lestari, SE', 'accountant@simak.local', 'accountant', '654321', 'shift-pagi', 150000.00, 30000.00),
-('usr-owner-1', 'Hendra Gunawan', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00);
+('usr-admin-1', 'Diki (Admin Gudang)', 'diki@simak.local', 'admin', '202511001AG', 'shift-pagi', 130000.00, 25000.00),
+('usr-admin-2', 'Sodik (Distribusi)', 'sodik@simak.local', 'admin', '202511002AP', 'shift-pagi', 130000.00, 25000.00),
+('usr-accountant-1', 'Karina', 'accountant@simak.local', 'accountant', '202511003AK', 'shift-pagi', 150000.00, 30000.00),
+('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00);
 
 -- ---------------------------------------------------------------------
 -- MASTER DATA: Chart of Accounts (14 Core COA Standar Akuntansi)
@@ -258,3 +258,85 @@ INSERT INTO `products` (`id`, `sku`, `barcode`, `name`, `category`, `unit`, `cos
 -- CATATAN: Seluruh tabel transaksi (sales, purchases_and_expenses, purchase_items,
 -- sale_items, stock_movements, attendances, general_ledger) dimulai BERSIH (KOSONG)
 -- sehingga siap untuk input transaksi operasional nyata Anda.
+
+-- ---------------------------------------------------------------------
+-- 12. Tabel Lanjutan: delivery_orders, delivery_complaints, kitchen_orders, payroll_slips
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `delivery_orders` (
+  `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `do_number` VARCHAR(64) NOT NULL UNIQUE,
+  `sale_id` VARCHAR(64) NULL,
+  `sale_receipt_number` VARCHAR(64) NULL,
+  `customer_name` VARCHAR(150) NOT NULL,
+  `customer_phone` VARCHAR(50) NULL,
+  `shipping_address` TEXT NOT NULL,
+  `driver_name` VARCHAR(100) NULL,
+  `vehicle_number` VARCHAR(40) NULL,
+  `delivery_date` VARCHAR(20) NOT NULL,
+  `status` ENUM('PENDING','SHIPPED','DELIVERED') NOT NULL DEFAULT 'SHIPPED',
+  `is_standalone` TINYINT(1) NOT NULL DEFAULT 0,
+  `revision_count` INT NOT NULL DEFAULT 0,
+  `revised_at` VARCHAR(40) NULL,
+  `delivery_photo_url` LONGTEXT NULL,
+  `delivered_at` VARCHAR(40) NULL,
+  `delivered_by` VARCHAR(100) NULL,
+  `items_json` LONGTEXT NOT NULL,
+  `notes` TEXT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `delivery_complaints` (
+  `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `do_number` VARCHAR(64) NOT NULL,
+  `issue_type` ENUM('KURANG','RUSAK','SALAH_KIRIM','MINTA_GANTI','LAINNYA') NOT NULL,
+  `item_name` VARCHAR(150) NOT NULL,
+  `qty_affected` INT NOT NULL DEFAULT 1,
+  `description` TEXT NOT NULL,
+  `photo_url` LONGTEXT NULL,
+  `reported_by` VARCHAR(100) NOT NULL,
+  `reported_at` VARCHAR(40) NOT NULL,
+  `status` ENUM('OPEN','RESOLVED') NOT NULL DEFAULT 'OPEN',
+  `loss_amount` DECIMAL(15,2) NULL DEFAULT 0,
+  `resolution_note` TEXT NULL,
+  `resolved_by` VARCHAR(100) NULL,
+  `resolved_at` VARCHAR(40) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `kitchen_orders` (
+  `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `order_number` VARCHAR(64) NOT NULL UNIQUE,
+  `kitchen_name` VARCHAR(150) NOT NULL,
+  `kitchen_phone` VARCHAR(50) NULL,
+  `kitchen_address` TEXT NOT NULL,
+  `week_label` VARCHAR(100) NOT NULL,
+  `delivery_target_date` VARCHAR(20) NOT NULL,
+  `items_json` LONGTEXT NOT NULL,
+  `total_estimated_cost` DECIMAL(15,2) NOT NULL DEFAULT 0,
+  `total_selling_amount` DECIMAL(15,2) NOT NULL DEFAULT 0,
+  `status` ENUM('REQUESTED','SHOPPING','SHIPPED','INVOICED') NOT NULL DEFAULT 'REQUESTED',
+  `linked_do_number` VARCHAR(64) NULL,
+  `linked_invoice_number` VARCHAR(64) NULL,
+  `notes` TEXT NULL,
+  `created_by` VARCHAR(100) NOT NULL,
+  `created_at` VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `payroll_slips` (
+  `id` VARCHAR(64) NOT NULL PRIMARY KEY,
+  `period` VARCHAR(60) NOT NULL,
+  `user_id` VARCHAR(64) NOT NULL,
+  `user_name` VARCHAR(100) NOT NULL,
+  `role` VARCHAR(30) NOT NULL,
+  `total_days_worked` INT NOT NULL DEFAULT 0,
+  `total_late_days` INT NOT NULL DEFAULT 0,
+  `total_late_minutes` INT NOT NULL DEFAULT 0,
+  `base_wages` DECIMAL(15,2) NOT NULL DEFAULT 0,
+  `deductions` DECIMAL(15,2) NOT NULL DEFAULT 0,
+  `net_payout` DECIMAL(15,2) NOT NULL DEFAULT 0,
+  `payment_date` VARCHAR(40) NOT NULL,
+  `attendance_ids_json` TEXT NOT NULL,
+  `approval_status` ENUM('PENDING_OWNER','APPROVED_OWNER','RETURNED_TO_ACCOUNTANT') NOT NULL DEFAULT 'PENDING_OWNER',
+  `owner_note` TEXT NULL,
+  `approved_by` VARCHAR(100) NULL,
+  `approved_at` VARCHAR(40) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

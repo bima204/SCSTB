@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   FileSpreadsheet,
   Filter,
+  Download,
+  Printer,
 } from 'lucide-react';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 
@@ -63,6 +65,30 @@ export const FinancialReportsPage: React.FC<FinancialReportsPageProps> = ({
     (accountBalances['1-101']?.credit || 0) + (accountBalances['1-102']?.credit || 0);
   const netCashFlow = cashIn - cashOut;
 
+  const handleExportExcel = () => {
+    const rows = [
+      ['Tanggal', 'No. Transaksi', 'Kode Akun', 'Nama Akun', 'Keterangan', 'Debit (Rp)', 'Kredit (Rp)', 'Status'],
+      ...filteredJournals.map((j) => [
+        j.transaction_date,
+        j.transaction_number,
+        j.account_code,
+        j.account_name || '',
+        (j.description || '').replace(/"/g, '""'),
+        String(j.debit || 0),
+        String(j.credit || 0),
+        j.status,
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Laporan-Keuangan-SCS-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5 text-slate-800 dark:text-zinc-100">
       {/* Header */}
@@ -77,7 +103,23 @@ export const FinancialReportsPage: React.FC<FinancialReportsPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Ekspor Excel (CSV)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Cetak / PDF</span>
+          </button>
           <span className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1 font-semibold">
             <Filter className="w-3.5 h-3.5" />
             Status:

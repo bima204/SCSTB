@@ -126,6 +126,23 @@ export interface Sale {
   created_at: string;
 }
 
+export interface DeliveryComplaint {
+  id: string;
+  do_number: string;
+  issue_type: 'KURANG' | 'RUSAK' | 'SALAH_KIRIM' | 'MINTA_GANTI' | 'LAINNYA';
+  item_name: string;
+  qty_affected: number;
+  description: string;
+  photo_url?: string;
+  reported_by: string;
+  reported_at: string;
+  status: 'OPEN' | 'RESOLVED';
+  loss_amount?: number;
+  resolution_note?: string;
+  resolved_by?: string;
+  resolved_at?: string;
+}
+
 export interface DeliveryOrder {
   id: string;
   do_number: string;
@@ -141,6 +158,10 @@ export interface DeliveryOrder {
   is_standalone?: boolean;
   revision_count?: number;
   revised_at?: string;
+  delivery_photo_url?: string;
+  delivered_at?: string;
+  delivered_by?: string;
+  complaints?: DeliveryComplaint[];
   items: {
     product_id: string;
     product_name: string;
@@ -200,4 +221,36 @@ export interface PayrollSlip {
   net_payout: number;
   payment_date: string;
   attendance_ids: string[];
+  approval_status?: 'PENDING_OWNER' | 'APPROVED_OWNER' | 'RETURNED_TO_ACCOUNTANT';
+  owner_note?: string;
+  approved_by?: string;
+  approved_at?: string;
+}
+
+export interface KitchenOrderItem {
+  product_id: string;
+  product_name: string;
+  quantity: number;
+  unit: string;
+  estimated_cost: number;
+  selling_price: number;
+}
+
+export interface KitchenOrder {
+  id: string;
+  order_number: string;
+  kitchen_name: string;
+  kitchen_phone?: string;
+  kitchen_address: string;
+  week_label: string;
+  delivery_target_date: string;
+  items: KitchenOrderItem[];
+  total_estimated_cost: number;
+  total_selling_amount: number;
+  status: 'REQUESTED' | 'SHOPPING' | 'SHIPPED' | 'INVOICED';
+  linked_do_number?: string;
+  linked_invoice_number?: string;
+  notes?: string;
+  created_by: string;
+  created_at: string;
 }

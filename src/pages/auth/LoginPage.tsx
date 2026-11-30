@@ -87,7 +87,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     } else {
       setKioskMessage({
         type: 'error',
-        text: 'PIN tidak ditemukan. Pastikan 6 digit PIN karyawan Anda sudah benar.',
+        text: 'PIN tidak ditemukan. Pastikan PIN karyawan Anda sudah benar.',
       });
     }
   };
@@ -131,7 +131,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   // =======================================================================
   if (viewMode === 'login') {
     return (
-      <div className="min-h-screen bg-[#F0F2F5] text-slate-800 flex flex-col justify-center items-center p-4 font-sans">
+      <div className="login-page-light min-h-screen bg-[#F0F2F5] text-slate-800 flex flex-col justify-center items-center p-4 font-sans">
         <div className="w-full max-w-md">
           {/* Card Login Utama */}
           <div className="bg-white rounded-[28px] border border-slate-200/80 p-7 sm:p-8 shadow-sm">
@@ -246,7 +246,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   // VIEW 2: HALAMAN DEDIKASI PRESENSI KARYAWAN (ISI PIN DULU BARU BUKA KAMERA)
   // =======================================================================
   return (
-    <div className="min-h-screen bg-[#F0F2F5] text-slate-800 flex flex-col justify-center items-center p-3 sm:p-4 font-sans">
+    <div className="login-page-light min-h-screen bg-[#F0F2F5] text-slate-800 flex flex-col justify-center items-center p-3 sm:p-4 font-sans">
       <div className="w-full max-w-md">
         <div className="bg-white rounded-3xl sm:rounded-[28px] border border-slate-200/80 p-5 sm:p-7 shadow-sm space-y-5">
           {/* Header Presensi & Tombol Kembali ke Login */}
@@ -304,17 +304,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               <form onSubmit={handleVerifyPinForCamera} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    PIN Kehadiran (6-Digit):
+                    PIN Kehadiran Karyawan:
                   </label>
                   <input
                     type="password"
-                    inputMode="numeric"
                     required
-                    maxLength={6}
+                    maxLength={32}
                     value={kioskPin}
-                    onChange={(e) => setKioskPin(e.target.value)}
-                    placeholder="••••••"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-center text-lg text-slate-900 font-mono tracking-[0.5em] focus:bg-white focus:outline-none focus:border-lime-500"
+                    onChange={(e) => setKioskPin(e.target.value.trim())}
+                    placeholder="Masukkan PIN"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-center text-base text-slate-900 font-mono tracking-widest focus:bg-white focus:outline-none focus:border-lime-500"
                     autoFocus
                   />
                 </div>
