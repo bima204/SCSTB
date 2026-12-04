@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowRight,
   AlertCircle,
@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Clock,
   ArrowLeft,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
@@ -22,14 +24,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   // Mode: 'login' (Halaman login biasa) atau 'kiosk' (Pindah halaman absensi selfie)
   const [viewMode, setViewMode] = useState<'login' | 'kiosk'>('login');
 
-  // Login State
-  const [authMode, setAuthMode] = useState<'email' | 'pin'>('email');
-  const [email, setEmail] = useState('owner@simak.local');
-  const [passwordOrPin, setPasswordOrPin] = useState('999888');
+  // Login State (selalu kosong di awal)
+  const [authMode] = useState<'email' | 'pin'>('email');
+  const [email, setEmail] = useState('');
+  const [passwordOrPin, setPasswordOrPin] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showKioskPin, setShowKioskPin] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Kiosk Absensi State
-  const users = mockDatabaseService.getUsers();
+  const [users, setUsers] = useState<User[]>(() => mockDatabaseService.getUsers());
+
+  useEffect(() => {
+    mockDatabaseService.syncWithDatabase().then((ok) => {
+      if (ok) {
+        setUsers(mockDatabaseService.getUsers());
+      }
+    });
+  }, []);
   const shifts = mockDatabaseService.getShifts();
   const defaultShift = shifts[0] || {
     id: 'shift-pagi',
@@ -45,19 +57,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [kioskMessage, setKioskMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isSubmittingKiosk, setIsSubmittingKiosk] = useState(false);
 
-  const handleSystemLogin = (e: React.FormEvent) => {
+  const handleSystemLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
 
+    const synced = await mockDatabaseService.syncWithDatabase();
+    const activeUsers = mockDatabaseService.getUsers();
+    if (synced) {
+      setUsers(activeUsers);
+    } else if (activeUsers.length === 0) {
+      setLoginError('Server database belum aktif (port 3001). Jalankan "npm run server" terlebih dahulu.');
+      return;
+    }
+
     if (authMode === 'pin') {
-      const found = users.find((u) => u.pin_code === passwordOrPin);
+      const found = activeUsers.find((u) => u.pin_code === passwordOrPin);
       if (!found) {
         setLoginError('PIN autentikasi tidak valid.');
         return;
       }
       onLoginSuccess(found);
     } else {
-      const found = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+      const found = activeUsers.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
       if (!found) {
         setLoginError('Alamat email tidak terdaftar.');
         return;
@@ -71,7 +92,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   };
 
   // Verifikasi PIN Karyawan untuk membuka kamera selfie
-  const handleVerifyPinForCamera = (e: React.FormEvent) => {
+  const handleVerifyPinForCamera = async (e: React.FormEvent) => {
     e.preventDefault();
     setKioskMessage(null);
 
@@ -80,7 +101,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
       return;
     }
 
-    const matched = users.find((u) => u.pin_code === kioskPin);
+    const synced = await mockDatabaseService.syncWithDatabase();
+    const activeUsers = mockDatabaseService.getUsers();
+    if (synced) {
+      setUsers(activeUsers);
+    } else if (activeUsers.length === 0) {
+      setKioskMessage({
+        type: 'error',
+        text: 'Server database belum aktif (port 3001). Jalankan "npm run server" terlebih dahulu.',
+      });
+      return;
+    }
+
+    const matched = activeUsers.find((u) => u.pin_code === kioskPin);
     if (matched) {
       setPinVerifiedUser(matched);
       setKioskMessage({ type: 'success', text: `PIN Terverifikasi: ${matched.name}. Kamera selfie terbuka.` });
@@ -137,9 +170,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           <div className="bg-white rounded-[28px] border border-slate-200/80 p-7 sm:p-8 shadow-sm">
             {/* Header Brand */}
             <div className="flex flex-col items-center text-center pb-6 border-b border-slate-100">
-              <div className="w-13 h-13 rounded-2xl bg-lime-400 text-lime-950 font-black flex items-center justify-center text-xl shadow-xs mb-3">
-                SCS
-              </div>
+              <img
+                src="/app-logo.svg"
+                alt="Logo SCS Banjarnegara"
+                className="w-14 h-14 rounded-2xl shadow-sm mb-3"
+              />
               <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                 SCS Banjarnegara
               </h1>
@@ -189,7 +224,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             )}
 
             {/* Form Login Biasa */}
-            <form onSubmit={handleSystemLogin} className="space-y-3.5 mt-3">
+            <form onSubmit={handleSystemLogin} autoComplete="off" className="space-y-3.5 mt-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Email Akun:
@@ -198,10 +233,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
+                    name="simak_login_email"
+                    autoComplete="off"
+                    readOnly
+                    onFocus={(e) => e.currentTarget.removeAttribute('readonly')}
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@simak.local"
+                    placeholder=""
                     className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-slate-800"
                   />
                 </div>
@@ -214,13 +253,25 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
+                    name="simak_login_pin"
+                    autoComplete="new-password"
+                    readOnly
+                    onFocus={(e) => e.currentTarget.removeAttribute('readonly')}
                     required
                     value={passwordOrPin}
                     onChange={(e) => setPasswordOrPin(e.target.value)}
-                    placeholder="PIN Akun"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 font-mono tracking-widest focus:bg-white focus:outline-none focus:border-slate-800"
+                    placeholder=""
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 font-mono tracking-widest focus:bg-white focus:outline-none focus:border-slate-800"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
 
@@ -306,16 +357,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     PIN Kehadiran Karyawan:
                   </label>
-                  <input
-                    type="password"
-                    required
-                    maxLength={32}
-                    value={kioskPin}
-                    onChange={(e) => setKioskPin(e.target.value.trim())}
-                    placeholder="Masukkan PIN"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-center text-base text-slate-900 font-mono tracking-widest focus:bg-white focus:outline-none focus:border-lime-500"
-                    autoFocus
-                  />
+                  <div className="relative">
+                    <input
+                      type={showKioskPin ? 'text' : 'password'}
+                      required
+                      maxLength={32}
+                      value={kioskPin}
+                      onChange={(e) => setKioskPin(e.target.value.trim())}
+                      placeholder="Masukkan PIN"
+                      className="w-full px-10 py-3 rounded-xl bg-slate-50 border border-slate-200 text-center text-base text-slate-900 font-mono tracking-widest focus:bg-white focus:outline-none focus:border-lime-500"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKioskPin(!showKioskPin)}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label={showKioskPin ? 'Sembunyikan PIN' : 'Lihat PIN'}
+                    >
+                      {showKioskPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <button

@@ -123,4 +123,9 @@ export const apiClient = {
     const res = await fetch(`${API_BASE}/payroll-slips`);
     return await res.json();
   },
+
+  async getSettings() {
+    const res = await fetch(`${API_BASE}/settings`);
+    return await res.json();
+  },
 };

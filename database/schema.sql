@@ -223,7 +223,7 @@ INSERT INTO `users` (`id`, `name`, `email`, `role`, `pin_code`, `shift_id`, `dai
 ('usr-admin-1', 'Diki (Admin Gudang)', 'diki@simak.local', 'admin', '202511001AG', 'shift-pagi', 130000.00, 25000.00),
 ('usr-admin-2', 'Sodik (Distribusi)', 'sodik@simak.local', 'admin', '202511002AP', 'shift-pagi', 130000.00, 25000.00),
 ('usr-accountant-1', 'Karina', 'accountant@simak.local', 'accountant', '202511003AK', 'shift-pagi', 150000.00, 30000.00),
-('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00);
+('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '12345', NULL, 0.00, 0.00);
 
 -- ---------------------------------------------------------------------
 -- MASTER DATA: Chart of Accounts (14 Core COA Standar Akuntansi)

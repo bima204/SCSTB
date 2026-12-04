@@ -1,23 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   KeyRound,
   X,
-  Lock,
   Eye,
   EyeOff,
-  CheckCircle2,
-  AlertCircle,
   Users,
   UserPlus,
   Trash2,
   Edit,
   ArrowRightLeft,
   ShieldCheck,
-  Check,
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RupiahInput } from '../common/RupiahInput';
+import { PopupAlertModal } from '../common/PopupAlertModal';
 
 interface SettingsModalProps {
   currentUser: User;
@@ -32,13 +29,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onUserUpdated,
 }) => {
-  // Tabs: 'pin' (Ganti PIN), 'switch' (Owner Switch Account), 'admin-users' (Admin Role & User Management)
+  // Tabs: 'pin' (Ganti PIN), 'switch' (Owner Switch Account), 'admin-users' (Owner Only: Role & User Management)
   const [activeTab, setActiveTab] = useState<'pin' | 'switch' | 'admin-users'>(
-    currentUser.role === 'owner' ? 'switch' : currentUser.role === 'admin' ? 'admin-users' : 'pin'
+    currentUser.role === 'owner' ? 'switch' : 'pin'
   );
 
   // Users state
   const [allUsers, setAllUsers] = useState<User[]>(() => mockDatabaseService.getUsers());
+
+  useEffect(() => {
+    if (isOpen) {
+      setAllUsers(mockDatabaseService.getUsers());
+      if (currentUser.role !== 'owner' && activeTab !== 'pin') {
+        setActiveTab('pin');
+      }
+    }
+  }, [isOpen, currentUser.role, activeTab]);
 
   // PIN Form State
   const [currentPin, setCurrentPin] = useState('');
@@ -58,9 +64,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [formPin, setFormPin] = useState('123456');
   const [formWage, setFormWage] = useState<number>(100000);
 
-  // Owner Rename State
+  // Owner Inline Edit State (Nama, Email, PIN/Password)
   const [renamingUserId, setRenamingUserId] = useState<string | null>(null);
   const [renamedName, setRenamedName] = useState<string>('');
+  const [renamedEmail, setRenamedEmail] = useState<string>('');
+  const [renamedPin, setRenamedPin] = useState<string>('');
 
   if (!isOpen) return null;
 
@@ -116,13 +124,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }, 800);
   };
 
-  // 2b. Owner Rename Any User
+  // 2b. Owner Update Name, Email & PIN/Password Any User
   const handleOwnerSaveName = (userId: string) => {
-    if (!renamedName.trim()) {
-      setFeedback({ type: 'error', message: 'Nama tidak boleh kosong.' });
+    if (!renamedName.trim() || !renamedEmail.trim() || !renamedPin.trim()) {
+      setFeedback({ type: 'error', message: 'Nama, Email, dan PIN/Password tidak boleh kosong.' });
       return;
     }
-    const updated = mockDatabaseService.updateUser(userId, { name: renamedName.trim() });
+    const updated = mockDatabaseService.updateUser(userId, {
+      name: renamedName.trim(),
+      email: renamedEmail.trim(),
+      pin_code: renamedPin.trim(),
+    });
     if (updated) {
       setAllUsers(mockDatabaseService.getUsers());
       if (currentUser.id === userId && onUserUpdated) {
@@ -130,10 +142,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       setFeedback({
         type: 'success',
-        message: `Nama akun berhasil diperbarui menjadi: "${updated.name}"`,
+        message: `Akun "${updated.name}" (${updated.email}) berhasil diperbarui.`,
       });
       setRenamingUserId(null);
       setRenamedName('');
+      setRenamedEmail('');
+      setRenamedPin('');
     }
   };
 
@@ -205,34 +219,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden text-slate-800 animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
+      <div
+        className={`relative w-full ${
+          activeTab === 'admin-users' ? 'max-w-2xl' : 'max-w-lg'
+        } bg-white dark:bg-zinc-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden text-slate-800 dark:text-zinc-100 animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col transition-all`}
+      >
         {/* Header */}
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between shrink-0">
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-lime-400 text-lime-950 font-bold flex items-center justify-center shadow-xs">
+            <div className="w-9 h-9 rounded-2xl bg-lime-400 text-lime-950 font-bold flex items-center justify-center shadow-xs">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Pusat Kontrol Akun &amp; Pengaturan
+              <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                Pengaturan Akun
               </h3>
-              <p className="text-xs text-slate-500">
-                Pengguna Aktif: <strong className="text-slate-800">{currentUser.name}</strong> ({currentUser.role.toUpperCase()})
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                <strong className="text-slate-700 dark:text-zinc-200">{currentUser.name}</strong> &bull; {currentUser.role.toUpperCase()}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tab Switcher */}
-        <div className="px-5 pt-3 border-b border-slate-100 flex gap-2 shrink-0 text-xs font-semibold">
-          {/* Owner Tab: Switch Account Bebas */}
+        <div className="px-5 pt-2.5 border-b border-slate-100 dark:border-zinc-800 flex gap-3 shrink-0 text-xs font-semibold">
           {currentUser.role === 'owner' && (
             <button
               type="button"
@@ -240,128 +257,124 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 setActiveTab('switch');
                 setFeedback(null);
               }}
-              className={`pb-2.5 px-3 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'switch'
-                  ? 'border-lime-500 text-slate-900 font-bold'
-                  : 'border-transparent text-slate-400 hover:text-slate-700'
+                  ? 'border-lime-500 text-slate-900 dark:text-zinc-100 font-bold'
+                  : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-zinc-300'
               }`}
             >
-              <ArrowRightLeft className="w-3.5 h-3.5 text-lime-600" />
-              <span>Ganti Akun (Owner Switch)</span>
+              <ArrowRightLeft className="w-3.5 h-3.5 text-lime-600 dark:text-lime-400" />
+              <span>Ganti Akun</span>
             </button>
           )}
 
-          {/* Owner & Admin Tab: Privilege Role & User Management (Full CRUD) */}
-          {(currentUser.role === 'owner' || currentUser.role === 'admin') && (
+          {currentUser.role === 'owner' && (
             <button
               type="button"
               onClick={() => {
                 setActiveTab('admin-users');
                 setFeedback(null);
               }}
-              className={`pb-2.5 px-3 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'admin-users'
-                  ? 'border-lime-500 text-slate-900 font-bold'
-                  : 'border-transparent text-slate-400 hover:text-slate-700'
+                  ? 'border-lime-500 text-slate-900 dark:text-zinc-100 font-bold'
+                  : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-zinc-300'
               }`}
             >
-              <Users className="w-3.5 h-3.5 text-lime-600" />
-              <span>Kelola Akun &amp; PIN (CRUD)</span>
+              <Users className="w-3.5 h-3.5 text-lime-600 dark:text-lime-400" />
+              <span>Kelola Akun</span>
             </button>
           )}
 
-          {/* Tab Ganti PIN */}
           <button
             type="button"
             onClick={() => {
               setActiveTab('pin');
               setFeedback(null);
             }}
-            className={`pb-2.5 px-3 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
               activeTab === 'pin'
-                ? 'border-lime-500 text-slate-900 font-bold'
-                : 'border-transparent text-slate-400 hover:text-slate-700'
+                ? 'border-lime-500 text-slate-900 dark:text-zinc-100 font-bold'
+                : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-zinc-300'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5 text-slate-500" />
-            <span>Ganti PIN Keamanan</span>
+            <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+            <span>Ganti PIN</span>
           </button>
         </div>
 
         {/* Content Body */}
         <div className="p-5 overflow-y-auto flex-1 space-y-4">
-          {feedback && (
-            <div
-              className={`p-3 rounded-2xl text-xs flex items-center gap-2 border ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-rose-50 border-rose-200 text-rose-800'
-              }`}
-            >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              )}
-              <span>{feedback.message}</span>
-            </div>
-          )}
+          <PopupAlertModal alert={feedback} onClose={() => setFeedback(null)} />
 
-          {/* ========================================================
-              TAB 1: OWNER SWITCH ACCOUNT & GANTI NAMA SEMUA USER
-             ======================================================== */}
+          {/* TAB 1: GANTI AKUN */}
           {activeTab === 'switch' && currentUser.role === 'owner' && (
-            <div className="space-y-3">
-              <div className="p-3 rounded-2xl bg-lime-50 border border-lime-200 text-xs text-lime-950">
-                <span className="font-bold block mb-0.5">Wewenang Penuh Pemilik (Owner):</span>
-                Pemilik dapat <strong>mengganti nama pengguna untuk semua akun</strong> secara langsung, serta beralih akun secara instan tanpa perlu memasukkan kata sandi.
-              </div>
+            <div className="space-y-2">
+              {allUsers.map((u) => {
+                const isCurrent = u.id === currentUser.id;
+                const isEditingThis = renamingUserId === u.id;
 
-              <div className="space-y-2">
-                {allUsers.map((u) => {
-                  const isCurrent = u.id === currentUser.id;
-                  const isEditingThis = renamingUserId === u.id;
-
-                  return (
-                    <div
-                      key={u.id}
-                      className={`p-3 rounded-2xl border transition-all ${
-                        isCurrent
-                          ? 'bg-slate-100 border-slate-300'
-                          : 'bg-slate-50 hover:bg-white border-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1 mr-3">
-                          {isEditingThis ? (
-                            <div className="flex items-center gap-1.5 mt-1">
+                return (
+                  <div
+                    key={u.id}
+                    className={`p-3 rounded-2xl border transition-all ${
+                      isCurrent
+                        ? 'bg-slate-100 dark:bg-zinc-800 border-slate-300 dark:border-zinc-700'
+                        : 'bg-slate-50 dark:bg-zinc-800/50 hover:bg-white dark:hover:bg-zinc-800 border-slate-200 dark:border-zinc-700/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        {isEditingThis ? (
+                          <div className="space-y-2 mt-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                               <input
                                 type="text"
                                 value={renamedName}
                                 onChange={(e) => setRenamedName(e.target.value)}
-                                placeholder="Ketik nama baru..."
-                                className="px-2.5 py-1 text-xs rounded-xl bg-white border border-lime-500 font-bold text-slate-900 focus:outline-none flex-1"
+                                placeholder="Nama..."
+                                className="px-2.5 py-1.5 text-xs rounded-xl bg-white dark:bg-zinc-900 border border-lime-500 font-bold text-slate-900 dark:text-zinc-100 focus:outline-none"
                                 autoFocus
                               />
+                              <input
+                                type="email"
+                                value={renamedEmail}
+                                onChange={(e) => setRenamedEmail(e.target.value)}
+                                placeholder="Email..."
+                                className="px-2.5 py-1.5 text-xs rounded-xl bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 font-mono text-slate-900 dark:text-zinc-100 focus:outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={renamedPin}
+                                onChange={(e) => setRenamedPin(e.target.value.trim())}
+                                placeholder="PIN..."
+                                className="px-2.5 py-1.5 text-xs rounded-xl bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 font-mono font-bold text-slate-900 dark:text-zinc-100 focus:outline-none"
+                              />
+                            </div>
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => handleOwnerSaveName(u.id)}
-                                className="px-2.5 py-1 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 text-xs font-bold cursor-pointer"
+                                className="px-3 py-1 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 text-xs font-bold cursor-pointer"
                               >
                                 Simpan
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setRenamingUserId(null)}
-                                className="px-2 py-1 text-xs text-slate-400 hover:text-slate-700 cursor-pointer"
+                                className="px-2.5 py-1 text-xs text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
                               >
                                 Batal
                               </button>
                             </div>
-                          ) : (
+                          </div>
+                        ) : (
+                          <>
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-xs text-slate-900">{u.name}</span>
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-white border border-slate-200 text-slate-700">
+                              <span className="font-bold text-xs text-slate-900 dark:text-zinc-100 truncate">
+                                {u.name}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300">
                                 {u.role}
                               </span>
                               <button
@@ -369,60 +382,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 onClick={() => {
                                   setRenamingUserId(u.id);
                                   setRenamedName(u.name);
+                                  setRenamedEmail(u.email);
+                                  setRenamedPin(u.pin_code);
                                 }}
-                                className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
-                                title="Ganti Nama Pengguna"
+                                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-200/60 dark:hover:bg-zinc-700 cursor-pointer"
+                                title="Edit Akun"
                               >
-                                <Edit className="w-3 h-3 text-lime-700" />
+                                <Edit className="w-3 h-3 text-lime-700 dark:text-lime-400" />
                               </button>
                             </div>
-                          )}
 
-                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            {u.email}
-                          </div>
-                        </div>
-
-                        {!isEditingThis && (
-                          <div>
-                            {isCurrent ? (
-                              <span className="px-2.5 py-1 rounded-xl bg-lime-400 text-lime-950 text-[10px] font-bold">
-                                Sedang Aktif
+                            <div className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono mt-0.5 flex flex-wrap items-center gap-x-2">
+                              <span className="truncate">{u.email}</span>
+                              <span>&bull;</span>
+                              <span className="font-bold text-slate-700 dark:text-zinc-200">
+                                PIN: {u.pin_code}
                               </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleSwitchAccount(u)}
-                                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                              >
-                                <ArrowRightLeft className="w-3.5 h-3.5 text-lime-400" />
-                                <span>Masuk</span>
-                              </button>
-                            )}
-                          </div>
+                            </div>
+                          </>
                         )}
                       </div>
+
+                      {!isEditingThis && (
+                        <div className="shrink-0">
+                          {isCurrent ? (
+                            <span className="px-2.5 py-1 rounded-xl bg-lime-400 text-lime-950 text-[10px] font-bold">
+                              Aktif
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchAccount(u)}
+                              className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-lime-400 hover:opacity-90 text-white dark:text-lime-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5 text-lime-400 dark:text-lime-950" />
+                              <span>Masuk</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {/* ========================================================
-              TAB 2: OWNER & ADMIN FULL CRUD (TAMBAH, HAPUS, UBAH USER, PIN & ROLE)
-             ======================================================== */}
-          {activeTab === 'admin-users' && (currentUser.role === 'owner' || currentUser.role === 'admin') && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                    Daftar Pengguna, PIN &amp; Hak Akses Role
-                  </h4>
-                  <p className="text-[11px] text-slate-400">
-                    Tambah akun baru, ubah PIN / nama / role, atau hapus akun yang sudah tidak aktif.
-                  </p>
-                </div>
+          {/* TAB 2: KELOLA AKUN */}
+          {activeTab === 'admin-users' && currentUser.role === 'owner' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-slate-700 dark:text-zinc-300 uppercase tracking-wider">
+                  Daftar Akun ({allUsers.length})
+                </h4>
                 {!isAddingUser && (
                   <button
                     type="button"
@@ -434,7 +446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setFormRole('admin');
                       setFormPin('123456');
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>Tambah Akun</span>
@@ -444,148 +456,190 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Form Tambah/Ubah User */}
               {isAddingUser && (
-                <form onSubmit={handleSaveUserByAdmin} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-                  <div className="font-bold text-slate-900 flex items-center justify-between border-b border-slate-200 pb-2">
-                    <span>{editingUserId ? 'Ubah Data Akun' : 'Tambah Akun Karyawan Baru'}</span>
+                <form
+                  onSubmit={handleSaveUserByAdmin}
+                  className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 space-y-3 text-xs"
+                >
+                  <div className="font-bold text-slate-900 dark:text-zinc-100 flex items-center justify-between border-b border-slate-200 dark:border-zinc-700 pb-2">
+                    <span>{editingUserId ? 'Ubah Akun' : 'Tambah Akun Baru'}</span>
                     <button
                       type="button"
                       onClick={() => setIsAddingUser(false)}
-                      className="text-slate-400 hover:text-slate-700"
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
                     >
                       Batal
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">Nama Karyawan:</label>
+                      <label className="block text-slate-600 dark:text-zinc-300 font-semibold mb-1">
+                        Nama
+                      </label>
                       <input
                         type="text"
                         required
                         value={formName}
                         onChange={(e) => setFormName(e.target.value)}
                         placeholder="Nama lengkap..."
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">Email Akun:</label>
+                      <label className="block text-slate-600 dark:text-zinc-300 font-semibold mb-1">
+                        Email
+                      </label>
                       <input
                         type="email"
                         required
                         value={formEmail}
                         onChange={(e) => setFormEmail(e.target.value)}
                         placeholder="nama@simak.local"
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 focus:outline-none"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 focus:outline-none"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">Hak Akses Role:</label>
+                      <label className="block text-slate-600 dark:text-zinc-300 font-semibold mb-1">
+                        Role
+                      </label>
                       <select
                         value={formRole}
                         onChange={(e) => setFormRole(e.target.value as UserRole)}
-                        className="w-full px-2 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 font-semibold focus:outline-none"
+                        className="w-full px-2.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 font-semibold focus:outline-none"
                       >
-                        <option value="admin">Admin Gudang / Distribusi</option>
+                        <option value="admin">Admin Gudang</option>
+                        <option value="distribusi">Distribusi</option>
                         <option value="accountant">Akuntan</option>
-                        <option value="owner">Pemilik (Owner)</option>
+                        <option value="owner">Owner</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">PIN Akses:</label>
+                      <label className="block text-slate-600 dark:text-zinc-300 font-semibold mb-1">
+                        PIN / Sandi
+                      </label>
                       <input
                         type="text"
                         maxLength={32}
                         required
                         value={formPin}
                         onChange={(e) => setFormPin(e.target.value.trim())}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 font-mono text-center font-bold text-slate-900"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 font-mono text-center font-bold text-slate-900 dark:text-zinc-100"
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-600 font-semibold mb-1">Upah Harian (Rp):</label>
+                      <label className="block text-slate-600 dark:text-zinc-300 font-semibold mb-1">
+                        Upah / Hari (Rp)
+                      </label>
                       <RupiahInput
                         value={formWage}
                         onChange={setFormWage}
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-900 font-mono text-right"
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-900 dark:text-zinc-100 font-mono text-right"
                       />
                     </div>
                   </div>
 
-                  <div className="pt-2 flex justify-end gap-2">
+                  <div className="pt-1 flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setIsAddingUser(false)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 cursor-pointer"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
-                      className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold"
+                      className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-lime-400 hover:opacity-90 text-white dark:text-lime-950 font-bold cursor-pointer"
                     >
-                      Simpan Akun
+                      Simpan
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* List Akun */}
-              <div className="space-y-2">
-                {allUsers.map((u) => (
-                  <div
-                    key={u.id}
-                    className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="font-bold text-xs text-slate-900 flex items-center gap-2">
-                        <span>{u.name}</span>
-                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-lime-100 text-lime-900 border border-lime-300">
-                          {u.role}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                        {u.email} &bull; PIN: {u.pin_code} &bull; Upah: Rp {(u.daily_wage || 0).toLocaleString('id-ID')}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleStartEditUser(u)}
-                        className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
-                        title="Ubah Data / Role"
-                      >
-                        <Edit className="w-3.5 h-3.5" />
-                      </button>
-                      {u.role !== 'owner' && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteUserByAdmin(u)}
-                          className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
-                          title="Hapus Pengguna"
+              {/* Tabel Akun Pengguna — Ringkas & Muat Tanpa Terpotong */}
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-zinc-800/70 border-b border-slate-200 dark:border-zinc-800 text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">
+                      <th className="py-2.5 px-3">Akun</th>
+                      <th className="py-2.5 px-2.5">Role</th>
+                      <th className="py-2.5 px-2.5">PIN</th>
+                      <th className="py-2.5 px-2.5 text-right">Upah / Hari</th>
+                      <th className="py-2.5 px-3 text-center">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                    {allUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-400 dark:text-zinc-500 text-xs">
+                          Belum ada data pengguna.
+                        </td>
+                      </tr>
+                    ) : (
+                      allUsers.map((u) => (
+                        <tr
+                          key={u.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900 dark:text-zinc-100 leading-tight">
+                              {u.name}
+                            </div>
+                            <div className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono">
+                              {u.email}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-lime-100 dark:bg-lime-950/60 text-lime-900 dark:text-lime-300 border border-lime-300 dark:border-lime-800">
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2.5 font-mono font-bold text-slate-800 dark:text-zinc-200 text-[11px] whitespace-nowrap">
+                            {u.pin_code}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-mono text-slate-700 dark:text-zinc-300 text-[11px] whitespace-nowrap tabular-nums">
+                            Rp {(u.daily_wage || 0).toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditUser(u)}
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 cursor-pointer"
+                                title="Edit"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                              {u.role !== 'owner' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUserByAdmin(u)}
+                                  className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                  title="Hapus"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
 
-          {/* ========================================================
-              TAB 3: GANTI PIN KEAMANAN PRIBADI
-             ======================================================== */}
+          {/* TAB 3: GANTI PIN */}
           {activeTab === 'pin' && (
             <form onSubmit={handlePinSubmit} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  PIN Saat Ini (Lama):
+                <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  PIN Lama
                 </label>
                 <div className="relative">
                   <input
@@ -594,12 +648,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={currentPin}
                     onChange={(e) => setCurrentPin(e.target.value.trim())}
                     placeholder="PIN Lama"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 font-mono tracking-widest text-slate-900 dark:text-zinc-100 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowCurrentPin(!showCurrentPin)}
-                    className="absolute right-3 top-2 text-slate-400"
+                    className="absolute right-3 top-2 text-slate-400 cursor-pointer"
                   >
                     {showCurrentPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -607,8 +661,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  PIN Baru (4–32 Karakter):
+                <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  PIN Baru (4–32 karakter)
                 </label>
                 <div className="relative">
                   <input
@@ -617,12 +671,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={newPin}
                     onChange={(e) => setNewPin(e.target.value.trim())}
                     placeholder="PIN Baru"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 font-mono tracking-widest text-slate-900 dark:text-zinc-100 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPin(!showNewPin)}
-                    className="absolute right-3 top-2 text-slate-400"
+                    className="absolute right-3 top-2 text-slate-400 cursor-pointer"
                   >
                     {showNewPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -630,8 +684,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Konfirmasi PIN Baru:
+                <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  Ulangi PIN Baru
                 </label>
                 <input
                   type="password"
@@ -639,7 +693,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={confirmPin}
                   onChange={(e) => setConfirmPin(e.target.value.trim())}
                   placeholder="Ulangi PIN Baru"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono tracking-widest text-slate-900 focus:bg-white focus:outline-none"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 font-mono tracking-widest text-slate-900 dark:text-zinc-100 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none"
                 />
               </div>
 
@@ -647,14 +701,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700"
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
                 >
                   Tutup
                 </button>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-lime-400 hover:opacity-90 text-white dark:text-lime-950 font-bold cursor-pointer"
                 >
                   {loading ? 'Menyimpan...' : 'Simpan PIN'}
                 </button>

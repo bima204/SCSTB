@@ -7,10 +7,14 @@ import {
   ArrowRight,
   Download,
   Printer,
+  Calendar,
+  Eye,
+  X,
 } from 'lucide-react';
 import { User, PurchaseAndExpense, Attendance, PayrollSlip, Sale, DeliveryOrder } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RupiahInput } from '../../components/common/RupiahInput';
+import { PopupAlertModal } from '../../components/common/PopupAlertModal';
 
 interface PayrollManagementPageProps {
   currentUser: User;
@@ -39,9 +43,21 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
     }
   };
 
-  const purchases = mockDatabaseService
-    .getPurchasesAndExpenses()
-    .filter((p) => p.transaction_type === 'PURCHASE' && p.payment_method === 'CREDIT');
+  const getCreditPurchases = () =>
+    mockDatabaseService
+      .getPurchasesAndExpenses()
+      .filter((p) => p.transaction_type === 'PURCHASE' && p.payment_method === 'CREDIT');
+
+  const getPaidPurchaseIds = () =>
+    new Set(
+      mockDatabaseService
+        .getJournals()
+        .filter((j) => j.id.startsWith('gl-pay-') && j.id.endsWith('-dr'))
+        .map((j) => j.source_document_id)
+    );
+
+  const [purchases, setPurchases] = useState<PurchaseAndExpense[]>(getCreditPurchases);
+  const [paidPurchaseIds, setPaidPurchaseIds] = useState<Set<string>>(getPaidPurchaseIds);
 
   const [attendances, setAttendances] = useState<Attendance[]>(mockDatabaseService.getAttendances());
   const [payrollSlips, setPayrollSlips] = useState<PayrollSlip[]>(mockDatabaseService.getPayrollSlips());
@@ -52,40 +68,209 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
   const [resolvingComplaintId, setResolvingComplaintId] = useState<string | null>(null);
   const [resolveLossAmount, setResolveLossAmount] = useState<number>(0);
   const [resolveNote, setResolveNote] = useState<string>('');
+  const [monthFilter, setMonthFilter] = useState<string>('ALL');
+  const [detailGroup, setDetailGroup] = useState<{
+    monthLabel: string;
+    userName: string;
+    rows: Attendance[];
+  } | null>(null);
+  const disbursementDay = mockDatabaseService.getPayrollDisbursementDay();
+
+  const formatMonthLabel = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    if (!y || !m) return ym;
+    return new Date(y, m - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+  };
+
+  const monthOptions = Array.from(
+    new Set(attendances.map((a) => String(a.date || '').slice(0, 7)).filter((ym) => ym.length === 7))
+  ).sort((a, b) => b.localeCompare(a));
+
+  const monthlyGroups = (() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        monthKey: string;
+        monthLabel: string;
+        userId: string;
+        userName: string;
+        daysWorked: number;
+        totalLateMinutes: number;
+        totalNetWage: number;
+        allPaid: boolean;
+        rows: Attendance[];
+      }
+    >();
+
+    for (const a of attendances) {
+      const monthKey = String(a.date || '').slice(0, 7) || 'Lainnya';
+      if (monthFilter !== 'ALL' && monthKey !== monthFilter) continue;
+      const key = `${monthKey}__${a.user_id}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.daysWorked += 1;
+        existing.totalLateMinutes += Number(a.late_minutes) || 0;
+        existing.totalNetWage += Number(a.calculated_wage) || 0;
+        existing.allPaid = existing.allPaid && Boolean(a.is_paid);
+        existing.rows.push(a);
+      } else {
+        map.set(key, {
+          key,
+          monthKey,
+          monthLabel: formatMonthLabel(monthKey),
+          userId: a.user_id,
+          userName: a.user_name || a.user_id,
+          daysWorked: 1,
+          totalLateMinutes: Number(a.late_minutes) || 0,
+          totalNetWage: Number(a.calculated_wage) || 0,
+          allPaid: Boolean(a.is_paid),
+          rows: [a],
+        });
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  })();
 
   const unpaidAttendances = attendances.filter((a) => !a.is_paid);
   const totalUnpaidWages = unpaidAttendances.reduce((acc, curr) => acc + curr.calculated_wage, 0);
 
-  const handleGeneratePayroll = () => {
-    if (unpaidAttendances.length === 0) {
+  const unpaidAttIds = new Set(unpaidAttendances.map((a) => a.id));
+  const approvedReadySlips = payrollSlips.filter(
+    (s) =>
+      s.approval_status === 'APPROVED_OWNER' &&
+      (s.attendance_ids || []).some((aid) => unpaidAttIds.has(aid))
+  );
+
+  const handleSubmitAllForApproval = () => {
+    const currentPeriod =
+      monthFilter !== 'ALL'
+        ? formatMonthLabel(monthFilter)
+        : new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+    const result = mockDatabaseService.submitPayrollForApproval(
+      currentPeriod,
+      monthFilter !== 'ALL' ? { monthKey: monthFilter } : undefined
+    );
+    if (result.count === 0) {
       setNotification({
         type: 'error',
-        message: 'Tidak ada rekap absensi karyawan yang belum dibayar.',
+        message: 'Semua rekap absensi sudah diajukan atau sudah disetujui Owner.',
+      });
+      return;
+    }
+    setPayrollSlips(mockDatabaseService.getPayrollSlips());
+    setNotification({
+      type: 'success',
+      message: `${result.count} pengajuan slip gaji (${currentPeriod}) dikirim ke Owner untuk di-Approve sebelum dicairkan.`,
+    });
+  };
+
+  const handleSubmitSingleForApproval = (
+    userId: string,
+    userName: string,
+    monthKey: string,
+    monthLabel: string
+  ) => {
+    const result = mockDatabaseService.submitPayrollForApproval(monthLabel, {
+      targetUserId: userId,
+      monthKey,
+    });
+    if (result.count === 0) {
+      setNotification({
+        type: 'error',
+        message: `Rekap gaji ${userName} (${monthLabel}) sudah diajukan atau sedang menunggu Owner.`,
+      });
+      return;
+    }
+    setPayrollSlips(mockDatabaseService.getPayrollSlips());
+    setNotification({
+      type: 'success',
+      message: `Pengajuan gaji ${userName} (${monthLabel}) dikirim ke Owner. Setelah di-Approve Owner, Anda dapat langsung Generate & Bayar.`,
+    });
+  };
+
+  const handleGeneratePayroll = () => {
+    if (approvedReadySlips.length === 0) {
+      setNotification({
+        type: 'error',
+        message: 'Belum ada slip gaji yang di-Approve Owner. Ajukan ke Owner terlebih dahulu.',
       });
       return;
     }
 
-    const currentPeriod = 'November 2026';
-    const result = mockDatabaseService.generateAndPayPayroll(currentPeriod, currentUser);
+    const currentPeriod =
+      monthFilter !== 'ALL'
+        ? formatMonthLabel(monthFilter)
+        : new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+    const result = mockDatabaseService.generateAndPayPayroll(
+      currentPeriod,
+      currentUser,
+      monthFilter !== 'ALL' ? { monthKey: monthFilter } : undefined
+    );
+
+    if (result.count === 0) {
+      setNotification({
+        type: 'error',
+        message: 'Tidak ada slip gaji berstatus Approved Owner yang siap dibayar pada periode ini.',
+      });
+      return;
+    }
 
     setAttendances(mockDatabaseService.getAttendances());
     setPayrollSlips(mockDatabaseService.getPayrollSlips());
 
     setNotification({
       type: 'success',
-      message: `Penggajian berhasil diproses! Sebanyak ${result.count} karyawan telah dibayarkan sebesar Rp ${result.totalPaid.toLocaleString(
+      message: `Penggajian ${currentPeriod} berhasil diproses untuk ${result.count} karyawan sebesar Rp ${result.totalPaid.toLocaleString(
         'id-ID'
-      )} via Transfer Bank, dan jurnal Beban Gaji (5-102) vs Bank (1-102) telah diposting.`,
+      )} melalui Transfer Bank BRI dan dicatat ke Beban Gaji.`,
+    });
+  };
+
+  const handleGenerateSinglePayroll = (
+    userId: string,
+    userName: string,
+    monthKey: string,
+    monthLabel: string
+  ) => {
+    const result = mockDatabaseService.generateAndPayPayroll(monthLabel, currentUser, {
+      targetUserId: userId,
+      monthKey,
+    });
+    if (result.count === 0) {
+      setNotification({
+        type: 'error',
+        message: `Slip gaji ${userName} (${monthLabel}) belum di-Approve Owner atau sudah lunas.`,
+      });
+      return;
+    }
+    setAttendances(mockDatabaseService.getAttendances());
+    setPayrollSlips(mockDatabaseService.getPayrollSlips());
+    setNotification({
+      type: 'success',
+      message: `Slip gaji ${userName} (${monthLabel}) sebesar Rp ${result.totalPaid.toLocaleString(
+        'id-ID'
+      )} berhasil di-generate dan dibayar melalui Transfer Bank BRI.`,
     });
   };
 
   const handlePaySupplier = (purchase: PurchaseAndExpense) => {
-    mockDatabaseService.paySupplierDebt(purchase.id, purchase.total_amount, currentUser);
+    const ok = mockDatabaseService.paySupplierDebt(purchase.id, purchase.total_amount, currentUser);
+    setPurchases(getCreditPurchases());
+    setPaidPurchaseIds(getPaidPurchaseIds());
+    if (!ok) {
+      setNotification({
+        type: 'error',
+        message: `Faktur ${purchase.invoice_number} sudah berstatus LUNAS sebelumnya.`,
+      });
+      return;
+    }
     setNotification({
       type: 'success',
       message: `Pelunasan utang faktur ${purchase.invoice_number} sebesar Rp ${purchase.total_amount.toLocaleString(
         'id-ID'
-      )} ke ${purchase.supplier_name} berhasil! Jurnal Utang Supplier (2-101) vs Bank (1-102) telah diposting.`,
+      )} ke ${purchase.supplier_name} melalui Bank BRI berhasil dicatat.`,
     });
   };
 
@@ -104,28 +289,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
         </div>
       </div>
 
-      {notification && (
-        <div
-          className={`p-4 rounded-xl border flex items-start gap-3 shadow-xs ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200'
-              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800/60 text-rose-800 dark:text-rose-200'
-          }`}
-        >
-          {notification.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-          )}
-          <div className="flex-1 text-xs">
-            <p className="font-bold">{notification.type === 'success' ? 'Berhasil' : 'Perhatian'}</p>
-            <p className="mt-0.5">{notification.message}</p>
-          </div>
-          <button onClick={() => setNotification(null)} className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer">
-            Tutup
-          </button>
-        </div>
-      )}
+      <PopupAlertModal alert={notification} onClose={() => setNotification(null)} />
 
       {activeTab === 'payroll' ? (
         <div className="space-y-4">
@@ -140,6 +304,10 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
               <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
                 {unpaidAttendances.length} shift kerja tercatat dari verifikasi absensi live webcam.
               </p>
+              <div className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-lg bg-lime-50 border border-lime-200 text-lime-900 text-[11px] font-semibold">
+                <Calendar className="w-3.5 h-3.5 text-lime-700" />
+                <span>Jadwal Cair Gaji (Owner): Setiap Tanggal {disbursementDay}</span>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -188,74 +356,180 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
               )}
               <button
                 type="button"
-                onClick={handleGeneratePayroll}
+                onClick={handleSubmitAllForApproval}
                 disabled={unpaidAttendances.length === 0}
-                className="px-6 py-2.5 rounded-lg font-semibold text-xs bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 disabled:opacity-40 text-white shadow-xs flex items-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed"
+                className="px-4 py-2.5 rounded-lg font-semibold text-xs bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Ajukan ke Owner</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleGeneratePayroll}
+                disabled={approvedReadySlips.length === 0}
+                className="px-5 py-2.5 rounded-lg font-semibold text-xs bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 disabled:opacity-40 text-white shadow-xs flex items-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed"
+                title={
+                  approvedReadySlips.length === 0
+                    ? 'Menunggu Owner menyetujui (Approve) pengajuan gaji terlebih dahulu'
+                    : 'Generate & bayar semua gaji yang sudah di-Approve Owner'
+                }
               >
                 <DollarSign className="w-4 h-4" />
-                <span>Generate &amp; Bayar Gaji Bulanan</span>
+                <span>Generate &amp; Bayar ({approvedReadySlips.length} Approved)</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Pending Attendance Logs Table */}
+          {/* Monthly Accumulated Attendance & Payroll Table */}
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-5 shadow-xs space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-400">
-              Daftar Log Absensi Karyawan Menunggu Payroll
-            </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-400">
+                  Akumulasi Gaji &amp; Kehadiran Karyawan Per Bulan
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Klik tombol Detail di samping nama karyawan untuk melihat rincian absensi per hari.
+                </p>
+              </div>
+              <select
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none"
+              >
+                <option value="ALL">Semua Bulan</option>
+                {monthOptions.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {formatMonthLabel(ym)}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950">
               <table className="w-full text-left text-xs font-mono">
                 <thead className="bg-slate-100 dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 text-[11px] border-b border-slate-200 dark:border-zinc-800">
                   <tr>
-                    <th className="p-3">Tanggal</th>
+                    <th className="p-3">Bulan / Periode</th>
                     <th className="p-3">Nama Karyawan</th>
-                    <th className="p-3">Shift</th>
-                    <th className="p-3">Clock-In</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Terlambat</th>
-                    <th className="p-3 text-right">Hak Upah Bersih</th>
+                    <th className="p-3 text-center">Total Hari Kerja</th>
+                    <th className="p-3 text-center">Total Terlambat</th>
+                    <th className="p-3 text-right">Akumulasi Gaji Bersih</th>
                     <th className="p-3 text-center">Status Gaji</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
-                  {attendances.map((a) => (
-                    <tr key={a.id} className="hover:bg-white dark:hover:bg-zinc-900/40">
-                      <td className="p-3 text-slate-500">{a.date}</td>
-                      <td className="p-3 font-bold text-slate-900 dark:text-zinc-200 font-sans">{a.user_name}</td>
-                      <td className="p-3 text-slate-500 font-sans">{a.shift_name}</td>
-                      <td className="p-3 text-slate-800 dark:text-zinc-200">{a.clock_in_time}</td>
-                      <td className="p-3">
-                        <span
-                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
-                            a.status === 'PRESENT'
-                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300'
-                              : 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border border-rose-300'
-                          }`}
-                        >
-                          {a.status}
-                        </span>
-                      </td>
-                      <td className="p-3 text-slate-500 font-sans">
-                        {a.late_minutes > 0 ? `${a.late_minutes} Menit` : '-'}
-                      </td>
-                      <td className="p-3 text-right font-black text-blue-600 dark:text-emerald-400">
-                        Rp {a.calculated_wage.toLocaleString('id-ID')}
-                      </td>
-                      <td className="p-3 text-center">
-                        <span
-                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
-                            a.is_paid
-                              ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300'
-                              : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300'
-                          }`}
-                        >
-                          {a.is_paid ? 'LUNAS' : 'PENDING'}
-                        </span>
+                  {monthlyGroups.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-400 font-sans">
+                        Belum ada data absensi pada periode ini.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    monthlyGroups.map((g) => (
+                      <tr key={g.key} className="hover:bg-white dark:hover:bg-zinc-900/40">
+                        <td className="p-3 text-slate-600 font-sans font-semibold">{g.monthLabel}</td>
+                        <td className="p-3 font-sans">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 dark:text-zinc-200">{g.userName}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailGroup({
+                                  monthLabel: g.monthLabel,
+                                  userName: g.userName,
+                                  rows: [...g.rows].sort((a, b) => b.date.localeCompare(a.date)),
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Detail</span>
+                            </button>
+                          </div>
+                        </td>
+                        <td className="p-3 text-center font-bold text-slate-800">{g.daysWorked} Hari</td>
+                        <td className="p-3 text-center text-slate-500 font-sans">
+                          {g.totalLateMinutes > 0 ? `${g.totalLateMinutes} Menit` : '-'}
+                        </td>
+                        <td className="p-3 text-right font-black text-blue-600 dark:text-emerald-400">
+                          Rp {g.totalNetWage.toLocaleString('id-ID')}
+                        </td>
+                        <td className="p-3 text-center">
+                          {(() => {
+                            if (g.allPaid) {
+                              return (
+                                <span className="text-[9px] px-2 py-0.5 rounded font-bold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300">
+                                  LUNAS
+                                </span>
+                              );
+                            }
+                            const rowIds = new Set(g.rows.map((r) => r.id));
+                            const matchingSlip = payrollSlips.find(
+                              (s) =>
+                                s.user_id === g.userId &&
+                                (s.period === g.monthLabel ||
+                                  (s.attendance_ids || []).some((aid) => rowIds.has(aid)))
+                            );
+                            if (matchingSlip?.approval_status === 'APPROVED_OWNER') {
+                              return (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span className="text-[9px] px-2 py-0.5 rounded font-bold uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300">
+                                    Approved Owner
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleGenerateSinglePayroll(
+                                        g.userId,
+                                        g.userName,
+                                        g.monthKey,
+                                        g.monthLabel
+                                      )
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-sans font-bold cursor-pointer"
+                                  >
+                                    Generate &amp; Bayar
+                                  </button>
+                                </div>
+                              );
+                            }
+                            if (matchingSlip && matchingSlip.approval_status !== 'RETURNED_TO_ACCOUNTANT') {
+                              return (
+                                <span className="text-[9px] px-2 py-0.5 rounded font-bold uppercase bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300">
+                                  Menunggu Approve Owner
+                                </span>
+                              );
+                            }
+                            return (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-[9px] px-2 py-0.5 rounded font-bold uppercase bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700">
+                                  {matchingSlip?.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                                    ? 'Revisi Owner'
+                                    : 'Belum Diajukan'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSubmitSingleForApproval(
+                                      g.userId,
+                                      g.userName,
+                                      g.monthKey,
+                                      g.monthLabel
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-sans font-bold cursor-pointer"
+                                >
+                                  {matchingSlip?.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                                    ? 'Ajukan Ulang'
+                                    : 'Ajukan ke Owner'}
+                                </button>
+                              </div>
+                            );
+                          })()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -338,7 +612,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
           {/* 1. Utang Supplier */}
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-400">
-              Daftar Faktur Pembelian Tempo / Utang Supplier (2-101)
+              Daftar Faktur Pembelian Tempo / Utang Pemasok
             </h3>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950">
@@ -381,13 +655,20 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                           </span>
                         </td>
                         <td className="p-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handlePaySupplier(p)}
-                            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
-                          >
-                            Lunasi via Bank
-                          </button>
+                          {Boolean(p.is_paid) || paidPurchaseIds.has(p.id) ? (
+                            <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              LUNAS
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handlePaySupplier(p)}
+                              className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                            >
+                              Lunasi via Bank
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -400,7 +681,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
           {/* 2. Pelunasan Piutang Dapur MBG (1-103) */}
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-400">
-              Pelunasan Piutang Dapur MBG / Faktur Tempo (1-103)
+              Pelunasan Piutang Dapur MBG / Faktur Tempo
             </h3>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950">
@@ -458,12 +739,12 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                                     setSales(mockDatabaseService.getSales());
                                     setNotification({
                                       type: 'success',
-                                      message: `Piutang ${s.customer_name} (${s.receipt_number}) sebesar Rp ${s.grand_total.toLocaleString('id-ID')} dilunasi via Bank (1-102 Dr vs 1-103 Cr).`,
+                                      message: `Tagihan ${s.customer_name} (${s.receipt_number}) sebesar Rp ${s.grand_total.toLocaleString('id-ID')} sudah dilunasi melalui Bank BRI.`,
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-sans font-semibold cursor-pointer"
                                 >
-                                  Lunasi Bank
+                                  Lunasi Bank BRI
                                 </button>
                                 <button
                                   type="button"
@@ -472,7 +753,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                                     setSales(mockDatabaseService.getSales());
                                     setNotification({
                                       type: 'success',
-                                      message: `Piutang ${s.customer_name} (${s.receipt_number}) dilunasi Tunai (1-101 Dr vs 1-103 Cr).`,
+                                      message: `Tagihan ${s.customer_name} (${s.receipt_number}) sebesar Rp ${s.grand_total.toLocaleString('id-ID')} sudah dilunasi secara Tunai.`,
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-sans font-semibold cursor-pointer"
@@ -493,7 +774,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
           {/* 3. Tindak Lanjut Keluhan Pengiriman Lapangan (dari Pak Sodik) */}
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-400">
-              Tindak Lanjut Keluhan Pengiriman Lapangan (5-104)
+              Tindak Lanjut Keluhan &amp; Returan Pengiriman (5-104)
             </h3>
 
             {(() => {
@@ -658,6 +939,89 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                       );
                     })
                   )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Detail Absensi Harian Karyawan */}
+      {detailGroup && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDetailGroup(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100">
+                  Detail Absensi Harian &bull; {detailGroup.userName}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Periode: {detailGroup.monthLabel} ({detailGroup.rows.length} hari kerja)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailGroup(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-slate-50 text-slate-600 text-[11px] border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th className="p-2.5">Tanggal</th>
+                    <th className="p-2.5">Shift</th>
+                    <th className="p-2.5">Clock-In</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5">Terlambat</th>
+                    <th className="p-2.5 text-right">Upah Bersih</th>
+                    <th className="p-2.5 text-center">Status Gaji</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {detailGroup.rows.map((a) => (
+                    <tr key={a.id} className="hover:bg-slate-50/70">
+                      <td className="p-2.5 text-slate-600">{a.date}</td>
+                      <td className="p-2.5 text-slate-500 font-sans">{a.shift_name}</td>
+                      <td className="p-2.5 text-slate-800">{a.clock_in_time}</td>
+                      <td className="p-2.5">
+                        <span
+                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
+                            a.status === 'PRESENT'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-rose-100 text-rose-800 border border-rose-300'
+                          }`}
+                        >
+                          {a.status}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-slate-500 font-sans">
+                        {a.late_minutes > 0 ? `${a.late_minutes} Menit` : '-'}
+                      </td>
+                      <td className="p-2.5 text-right font-bold text-slate-900">
+                        Rp {a.calculated_wage.toLocaleString('id-ID')}
+                      </td>
+                      <td className="p-2.5 text-center">
+                        <span
+                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
+                            a.is_paid
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-amber-100 text-amber-800 border border-amber-300'
+                          }`}
+                        >
+                          {a.is_paid ? 'LUNAS' : 'BELUM CAIR'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

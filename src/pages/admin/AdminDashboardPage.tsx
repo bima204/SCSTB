@@ -50,24 +50,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ currentU
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigate('invoices-delivery')}
+            onClick={() => onNavigate('delivery-order-list')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-800 shadow-2xs cursor-pointer transition-all"
           >
             <Truck className="w-3.5 h-3.5" />
-            <span>Faktur &amp; Surat Jalan</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('quick-expense')}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-zinc-50 border border-zinc-200 text-xs font-semibold text-zinc-800 shadow-2xs cursor-pointer transition-all"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Kas Keluar Cepat</span>
+            <span>Surat Jalan (SJ)</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('purchase-receive')}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-xs font-semibold text-white dark:text-zinc-900 shadow-xs cursor-pointer transition-all"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white shadow-xs cursor-pointer transition-all"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Input Penerimaan Baru</span>

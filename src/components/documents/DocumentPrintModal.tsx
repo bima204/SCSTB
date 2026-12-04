@@ -50,7 +50,7 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
                     : `Surat Jalan (DO) • ${deliveryOrder?.do_number || ''}`}
                 </h3>
                 <p className="text-[11px] text-slate-300">
-                  Pratinjau Dokumen Resmi A4 (Monokrom / Hitam Putih)
+                  Pratinjau Dokumen Resmi PT. Surya Cerah Semesta (A4)
                 </p>
               </div>
             </div>

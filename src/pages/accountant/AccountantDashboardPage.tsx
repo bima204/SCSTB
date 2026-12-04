@@ -31,16 +31,16 @@ export const AccountantDashboardPage: React.FC<AccountantDashboardPageProps> = (
   const pendingTransactions = transactions.filter((t) => t.status === 'PENDING');
   const pendingAmount = pendingTransactions.reduce((acc, t) => acc + t.total_amount, 0);
 
-  // Calculate liquid cash and Accounts payable from journals
-  // 1101 & 1102: Kas & Bank (Normal DEBIT)
+  // Calculate liquid cash and Accounts payable from approved journals
+  // 1-101 & 1-102: Kas & Bank (Normal DEBIT)
   const cashDebit = journals
-    .filter((j) => ['1101', '1102'].includes(j.account_code))
-    .reduce((acc, j) => acc + (j.debit - j.credit), 0);
+    .filter((j) => j.status === 'APPROVED' && ['1-101', '1-102'].includes(j.account_code))
+    .reduce((acc, j) => acc + (Number(j.debit) - Number(j.credit)), 0);
 
-  // 2101: Hutang Usaha (Normal CREDIT)
+  // 2-101: Hutang Usaha (Normal CREDIT)
   const apBalance = journals
-    .filter((j) => j.account_code === '2101')
-    .reduce((acc, j) => acc + (j.credit - j.debit), 0);
+    .filter((j) => j.status === 'APPROVED' && j.account_code === '2-101')
+    .reduce((acc, j) => acc + (Number(j.credit) - Number(j.debit)), 0);
 
   // Payroll Slips & Owner Decisions
   const totalPayrollDisbursed = payrollSlips.reduce((acc, p) => acc + p.net_payout, 0);
@@ -114,7 +114,7 @@ export const AccountantDashboardPage: React.FC<AccountantDashboardPageProps> = (
               Rp {cashDebit.toLocaleString('id-ID')}
             </div>
             <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-medium">
-              Akun 1101 &amp; 1102
+              Kas Tunai &amp; Rekening Bank BRI
             </span>
           </div>
           <div className="w-10 h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-700 dark:text-zinc-300">
@@ -131,7 +131,7 @@ export const AccountantDashboardPage: React.FC<AccountantDashboardPageProps> = (
               Rp {apBalance.toLocaleString('id-ID')}
             </div>
             <span className="text-[10px] text-rose-600 font-medium">
-              Akun 2101 Hutang Dagang
+              Tagihan Tempo ke Pemasok
             </span>
           </div>
           <div className="w-10 h-10 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900 flex items-center justify-center text-rose-700 dark:text-rose-400">

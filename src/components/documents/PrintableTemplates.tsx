@@ -1,262 +1,267 @@
 import React from 'react';
 import { Sale, DeliveryOrder } from '../../types/accounting';
+import { mockDatabaseService } from '../../services/mockDatabaseService';
+
+const formatTanggalSlash = (dateStr?: string): string => {
+  if (!dateStr) return '-';
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const yyyy = parsed.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+};
 
 const formatTanggalIndonesia = (dateStr?: string): string => {
   if (!dateStr) return '-';
   const parsed = new Date(dateStr);
   if (Number.isNaN(parsed.getTime())) return dateStr;
   return parsed.toLocaleDateString('id-ID', {
-    day: '2-digit',
+    day: 'numeric',
     month: 'long',
     year: 'numeric',
   });
 };
 
-const formatRupiah = (amount: number): string =>
-  `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
-
-interface KopSuratProps {
-  title: string;
-  subtitle: string;
-  metaRows: Array<{ label: string; value: string; bold?: boolean }>;
-}
-
-/**
- * Shared monochrome A4 letterhead for official SCS Banjarnegara documents.
- */
-const DocumentKopHeader: React.FC<KopSuratProps> = ({ title, subtitle, metaRows }) => (
-  <header className="flex flex-col sm:flex-row print:flex-row justify-between items-start gap-4 pb-4 border-b-2 border-black">
-    <div className="space-y-1">
-      <div className="flex items-center gap-2.5">
-        <div className="w-8 h-8 border-2 border-black text-black font-black flex items-center justify-center text-xs tracking-tighter">
-          SCS
-        </div>
-        <div>
-          <p className="text-base font-black tracking-wider text-black leading-none">
-            SCS BANJARNEGARA
-          </p>
-          <p className="text-[10px] text-neutral-700 font-medium mt-0.5">
-            {subtitle}
-          </p>
-        </div>
-      </div>
-      <p className="text-[10px] text-neutral-700 leading-relaxed pt-1">
-        Jl. Pemuda No. 45, Banjarnegara, Jawa Tengah 53412
-        <br />
-        Telp / WhatsApp: 0812-3456-7890
-      </p>
-    </div>
-
-    <div className="text-left sm:text-right print:text-right space-y-1.5 min-w-[210px]">
-      <h1 className="text-xl font-black tracking-wider text-black uppercase leading-none">
-        {title}
-      </h1>
-      <table className="text-[11px] sm:ml-auto print:ml-auto border-collapse">
-        <tbody>
-          {metaRows.map((row) => (
-            <tr key={row.label}>
-              <td className="text-neutral-600 pr-2 py-0.5 text-left sm:text-right print:text-right">
-                {row.label}
-              </td>
-              <td className="text-neutral-600 px-1 py-0.5">:</td>
-              <td
-                className={`py-0.5 text-left sm:text-right print:text-right font-mono ${
-                  row.bold ? 'font-bold text-black' : 'text-black'
-                }`}
-              >
-                {row.value}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  </header>
-);
+const formatNumberID = (amount: number): string =>
+  Math.round(amount).toLocaleString('id-ID');
 
 interface PrintableInvoiceProps {
   sale: Sale;
 }
 
 /**
- * Clean, strictly monochrome A4 Invoice (Faktur Penjualan) template.
+ * Template Invoice resmi PT. SURYA CERAH SEMESTA sesuai dokumen acuan PDF.
  */
 export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
   const isPaid =
     sale.payment_status === 'PAID' ||
-    (sale.paid_amount >= sale.grand_total && sale.payment_method !== 'CREDIT');
+    (sale.payment_status !== 'UNPAID' &&
+      sale.paid_amount >= sale.grand_total &&
+      sale.payment_method !== 'CREDIT');
 
-  const paymentMethodLabel =
-    sale.payment_method === 'CASH'
-      ? 'Tunai'
-      : sale.payment_method === 'QRIS'
-        ? 'QRIS'
-        : 'Tempo (Kredit)';
+  const products = mockDatabaseService.getProducts();
+  const unitMap = new Map(products.map((p) => [p.id, p.unit]));
+  const accountantName =
+    mockDatabaseService.getUsers().find((u) => u.role === 'accountant')?.name || 'Karina';
 
-  const remainingBalance = Math.max(0, sale.grand_total - sale.paid_amount);
-
-  const metaRows = [
-    { label: 'No. Faktur', value: sale.receipt_number, bold: true },
-    { label: 'Tanggal', value: formatTanggalIndonesia(sale.created_at) },
-    { label: 'Pembayaran', value: paymentMethodLabel },
-    ...(sale.payment_method === 'CREDIT' && sale.due_date
-      ? [{ label: 'Jatuh Tempo', value: formatTanggalIndonesia(sale.due_date), bold: true }]
-      : []),
-  ];
+  const customerName = sale.customer_name || 'Pelanggan Umum';
+  const orderRef =
+    (sale as any).po_number ||
+    (sale.notes && /PO[-/\w]+/i.test(sale.notes)
+      ? sale.notes.match(/PO[-/\w]+/i)?.[0]
+      : '') ||
+    '-';
 
   return (
-    <div className="bg-white text-black font-sans text-xs leading-normal space-y-5 max-w-[760px] mx-auto">
-      <DocumentKopHeader
-        title="FAKTUR PENJUALAN"
-        subtitle="Distribusi Sembako, Kebutuhan Pokok & Grosir"
-        metaRows={metaRows}
-      />
-
-      {/* Customer & Payment Status */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 border border-black p-3.5">
-        <div className="space-y-1">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
-            Ditagihkan Kepada
+    <div
+      className="bg-white text-black text-[12px] leading-snug space-y-4 max-w-[760px] mx-auto"
+      style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+    >
+      {/* Kop Surat PT. SURYA CERAH SEMESTA */}
+      <header className="flex items-center justify-between gap-4 pb-2">
+        <div className="shrink-0">
+          <img
+            src="/logo scs.png"
+            alt="Logo PT. Surya Cerah Semesta"
+            className="h-14 w-auto object-contain"
+          />
+        </div>
+        <div className="flex-1 text-center pr-12">
+          <p className="text-[13px] font-bold tracking-wide text-black uppercase">
+            PT. SURYA CERAH SEMESTA
           </p>
-          <p className="text-sm font-bold text-black">
-            {sale.customer_name || 'Pelanggan Umum'}
-          </p>
-          <p className="text-[11px] text-neutral-800">
-            {sale.customer_address || 'Banjarnegara'}
-          </p>
-          <p className="text-[11px] text-neutral-700">
-            Telp: {sale.customer_phone || '-'}
+          <p className="text-[11px] text-black leading-tight mt-0.5">
+            Jl. Pemuda No. 83, Kutabanjarnegara, Kec. Banjarnegara,
+            <br />
+            Kab. Banjarnegara, Jawa Tengah, 53471
           </p>
         </div>
+      </header>
 
-        <div className="flex flex-col justify-between sm:items-end print:items-end space-y-2">
-          <div className="text-left sm:text-right print:text-right">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
-              Petugas / Kasir
-            </p>
-            <p className="text-xs font-bold text-black">
-              {sale.cashier_name || 'Admin / Kasir'}
-            </p>
-          </div>
-
-          <div className="border-2 border-black px-3 py-1 inline-block text-[11px] font-black tracking-widest uppercase text-black">
-            {isPaid ? 'STATUS: LUNAS' : 'STATUS: BELUM LUNAS (TEMPO)'}
-          </div>
-        </div>
-      </div>
-
-      {/* Items Table */}
-      <table className="w-full border-collapse border border-black text-xs">
-        <thead>
-          <tr className="bg-neutral-100 border-b border-black text-[10px] font-bold uppercase tracking-wider text-black">
-            <th className="border-r border-black py-2 px-2.5 text-center w-10">No</th>
-            <th className="border-r border-black py-2 px-3 text-left">Nama Barang</th>
-            <th className="border-r border-black py-2 px-2.5 text-center w-16">Qty</th>
-            <th className="border-r border-black py-2 px-3 text-right w-32">Harga Satuan</th>
-            <th className="py-2 px-3 text-right w-36">Jumlah</th>
-          </tr>
-        </thead>
+      {/* Tabel Metadata Kepada & Info Invoice */}
+      <table className="w-full border-collapse border border-slate-400 text-[11.5px]">
         <tbody>
-          {sale.items.map((item, idx) => (
-            <tr key={item.id || idx} className="border-b border-neutral-300">
-              <td className="border-r border-black py-2 px-2.5 text-center font-mono text-neutral-700">
-                {idx + 1}
-              </td>
-              <td className="border-r border-black py-2 px-3 font-medium text-black">
-                {item.product_name}
-              </td>
-              <td className="border-r border-black py-2 px-2.5 text-center font-bold tabular-nums">
-                {item.quantity}
-              </td>
-              <td className="border-r border-black py-2 px-3 text-right tabular-nums whitespace-nowrap">
-                {formatRupiah(item.unit_price)}
-              </td>
-              <td className="py-2 px-3 text-right font-bold tabular-nums whitespace-nowrap">
-                {formatRupiah(item.subtotal)}
-              </td>
-            </tr>
-          ))}
+          <tr>
+            <td
+              colSpan={2}
+              className="w-[54%] bg-[#dbeafe] border border-slate-400 px-2.5 py-1 font-bold text-black"
+            >
+              Kepada:
+            </td>
+            <td className="w-[18%] bg-[#dbeafe] border border-slate-400 px-2 py-1 text-black">
+              Tanggal Invoice
+            </td>
+            <td className="w-[3%] border-y border-slate-400 px-1 py-1 text-center">:</td>
+            <td className="w-[25%] border border-l-0 border-slate-400 px-2 py-1 text-black">
+              {formatTanggalSlash(sale.created_at)}
+            </td>
+          </tr>
+          <tr>
+            <td
+              colSpan={2}
+              className="border border-slate-400 px-2.5 py-1 text-black font-normal"
+            >
+              {customerName}
+            </td>
+            <td className="bg-[#dbeafe] border border-slate-400 px-2 py-1 text-black">
+              Nomor Invoice
+            </td>
+            <td className="border-y border-slate-400 px-1 py-1 text-center">:</td>
+            <td className="border border-l-0 border-slate-400 px-2 py-1 text-black">
+              {sale.receipt_number}
+            </td>
+          </tr>
+          <tr>
+            <td className="w-[7%] bg-[#dbeafe] border border-slate-400 px-2 py-1 font-bold text-black">
+              cc:
+            </td>
+            <td className="border border-slate-400 px-2 py-1 text-black">
+              Akuntan {customerName}
+            </td>
+            <td className="bg-[#dbeafe] border border-slate-400 px-2 py-1 text-black">
+              Nomor Pesanan
+            </td>
+            <td className="border-y border-slate-400 px-1 py-1 text-center">:</td>
+            <td className="border border-l-0 border-slate-400 px-2 py-1 text-black">
+              {orderRef}
+            </td>
+          </tr>
+          <tr>
+            <td colSpan={2} rowSpan={2} className="border border-slate-400 px-2.5 py-1 align-top text-[10.5px] text-slate-700">
+              {sale.customer_address || ''}
+            </td>
+            <td className="bg-[#dbeafe] border border-slate-400 px-2 py-1 text-black">
+              Tanggal Kirim
+            </td>
+            <td className="border-y border-slate-400 px-1 py-1 text-center">:</td>
+            <td className="border border-l-0 border-slate-400 px-2 py-1 text-black">
+              {formatTanggalSlash(sale.created_at)}
+            </td>
+          </tr>
+          <tr>
+            <td className="bg-[#dbeafe] border border-slate-400 px-2 py-1 text-black">
+              Status
+            </td>
+            <td className="border-y border-slate-400 px-1 py-1 text-center">:</td>
+            <td
+              className={`border border-l-0 border-slate-400 px-2 py-1 font-bold uppercase ${
+                isPaid ? 'text-emerald-700' : 'text-[#b91c1c]'
+              }`}
+            >
+              {isPaid ? 'LUNAS' : 'BELUM LUNAS'}
+            </td>
+          </tr>
         </tbody>
       </table>
 
-      {/* Payment Instructions & Totals */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-5 items-start">
-        <div className="sm:col-span-7 print:col-span-7 border border-neutral-400 p-3 text-[11px] space-y-1">
-          <p className="font-bold text-black uppercase text-[10px] tracking-wider">
-            Instruksi Pembayaran Transfer
-          </p>
-          <p className="text-neutral-800">
-            Bank BCA: <strong className="font-mono">123-456-7890</strong> a/n <strong>SCS BANJARNEGARA</strong>
-            <br />
-            Bank Mandiri: <strong className="font-mono">987-654-3210</strong> a/n <strong>SCS BANJARNEGARA</strong>
-          </p>
-          <p className="text-[10px] text-neutral-600 pt-0.5">
-            * Cantumkan No. Faktur ({sale.receipt_number}) pada berita transfer.
-          </p>
-          {sale.notes && (
-            <p className="text-[10px] text-neutral-800 pt-1 border-t border-neutral-300">
-              <strong>Catatan:</strong> {sale.notes}
-            </p>
-          )}
-        </div>
-
-        <div className="sm:col-span-5 print:col-span-5 space-y-1.5 text-xs">
-          <div className="flex justify-between py-0.5 text-neutral-700">
-            <span>Subtotal</span>
-            <span className="font-semibold tabular-nums text-black">
-              {formatRupiah(sale.subtotal_amount)}
-            </span>
-          </div>
-          {sale.discount_amount > 0 && (
-            <div className="flex justify-between py-0.5 text-neutral-700">
-              <span>Diskon</span>
-              <span className="tabular-nums text-black">
-                - {formatRupiah(sale.discount_amount)}
-              </span>
-            </div>
-          )}
-          <div className="flex justify-between py-2 border-t-2 border-b-2 border-black text-sm font-black text-black">
-            <span>TOTAL TAGIHAN</span>
-            <span className="tabular-nums">{formatRupiah(sale.grand_total)}</span>
-          </div>
-          <div className="flex justify-between py-0.5 text-neutral-700">
-            <span>Dibayar</span>
-            <span className="font-semibold tabular-nums text-black">
-              {formatRupiah(sale.paid_amount)}
-            </span>
-          </div>
-          {sale.change_amount > 0 && (
-            <div className="flex justify-between py-0.5 text-neutral-700">
-              <span>Kembalian</span>
-              <span className="tabular-nums text-black">
-                {formatRupiah(sale.change_amount)}
-              </span>
-            </div>
-          )}
-          {!isPaid && remainingBalance > 0 && (
-            <div className="flex justify-between py-0.5 font-bold text-black">
-              <span>Sisa Tagihan</span>
-              <span className="tabular-nums">{formatRupiah(remainingBalance)}</span>
-            </div>
-          )}
-        </div>
+      {/* Banner Judul INVOICE */}
+      <div className="bg-[#1e3a5f] text-white text-center py-1.5 text-lg tracking-widest uppercase font-normal">
+        INVOICE
       </div>
 
-      {/* Signatures */}
-      <div className="grid grid-cols-2 gap-12 pt-8 text-center text-xs">
-        <div>
-          <p className="text-neutral-700 mb-16">Penerima / Pembeli,</p>
-          <p className="font-bold text-black border-t border-black pt-1.5 inline-block min-w-[170px]">
-            {sale.customer_name || 'Tanda Tangan & Nama Terang'}
-          </p>
-        </div>
-        <div>
-          <p className="text-neutral-700 mb-16">Hormat Kami, SCS Banjarnegara</p>
-          <p className="font-bold text-black border-t border-black pt-1.5 inline-block min-w-[170px]">
-            {sale.cashier_name || 'Admin / Kasir'}
-          </p>
-        </div>
+      {/* Rincian Barang */}
+      <div>
+        <p className="font-bold text-black text-[12px] mb-1">Rincian Barang:</p>
+        <table className="w-full border-collapse border border-black text-[11.5px]">
+          <thead>
+            <tr className="border-b border-black text-black font-normal">
+              <th className="border-r border-black py-1 px-2 text-center w-9 font-normal">No</th>
+              <th className="border-r border-black py-1 px-2.5 text-center font-normal">Nama Barang</th>
+              <th className="border-r border-black py-1 px-2 text-center w-16 font-normal">Jumlah</th>
+              <th className="border-r border-black py-1 px-2 text-center w-20 font-normal">Satuan</th>
+              <th className="border-r border-black py-1 px-2.5 text-center w-28 font-normal">Harga Satuan</th>
+              <th className="py-1 px-2.5 text-center w-36 font-normal">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sale.items.map((item, idx) => {
+              const unit = (item as any).unit || unitMap.get(item.product_id) || 'pcs';
+              return (
+                <tr key={item.id || idx} className="border-b border-black">
+                  <td className="border-r border-black py-1 px-2 text-center">
+                    {idx + 1}
+                  </td>
+                  <td className="border-r border-black py-1 px-2.5 text-left">
+                    {item.product_name}
+                  </td>
+                  <td className="border-r border-black py-1 px-2 text-center tabular-nums">
+                    {item.quantity}
+                  </td>
+                  <td className="border-r border-black py-1 px-2 text-center">
+                    {unit}
+                  </td>
+                  <td className="border-r border-black py-1 px-2.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span>Rp</span>
+                      <span>{formatNumberID(item.unit_price)}</span>
+                    </div>
+                  </td>
+                  <td className="py-1 px-2.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span>Rp</span>
+                      <span>{formatNumberID(item.subtotal)}</span>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            <tr className="border-t border-black font-bold">
+              <td colSpan={5} className="border-r border-black py-1.5 px-2 text-center tracking-wide">
+                TOTAL
+              </td>
+              <td className="py-1.5 px-2.5 tabular-nums">
+                <div className="flex justify-between">
+                  <span>Rp</span>
+                  <span>{formatNumberID(sale.grand_total)}</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="text-[11px] font-bold text-[#b91c1c] mt-1">
+          *Pembayaran dilakukan maksimal satu (1) hari setelah barang diterima
+        </p>
       </div>
+
+      {/* Keterangan Bank BRI & Tanda Tangan + Cap */}
+      <table className="w-full border-collapse border border-slate-400 text-[11.5px]">
+        <tbody>
+          <tr>
+            <td className="w-[65%] bg-[#1e3a5f] text-white font-bold px-2.5 py-1 border border-slate-400">
+              Keterangan
+            </td>
+            <td className="w-[35%] text-center px-2.5 py-1 border border-slate-400 text-black">
+              Hormat kami,
+            </td>
+          </tr>
+          <tr>
+            <td
+              rowSpan={2}
+              className="border border-slate-400 px-2.5 py-2 align-top text-black leading-relaxed"
+            >
+              <p>Pembayaran via</p>
+              <p className="mt-3 font-normal">Bank BRI</p>
+              <p>Atas nama PT Surya Cerah Semesta</p>
+              <p>0004-01-002303-56-1</p>
+              <p>NPWP 20.870.347.0-529.000</p>
+            </td>
+            <td className="border border-slate-400 py-3 px-2 text-center align-middle">
+              <img
+                src="/cap.png"
+                alt="Cap PT. Surya Cerah Semesta"
+                className="h-16 w-auto mx-auto object-contain"
+              />
+            </td>
+          </tr>
+          <tr>
+            <td className="border border-slate-400 py-1.5 px-2 text-center text-black leading-snug">
+              <p className="font-normal">{accountantName}</p>
+              <p>Bagian Keuangan</p>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 };
@@ -266,153 +271,219 @@ interface PrintableDeliveryOrderProps {
 }
 
 /**
- * Clean, strictly monochrome A4 Delivery Order (Surat Jalan) template.
+ * Template Formulir Pengiriman Barang (Surat Jalan) resmi PT. SURYA CERAH SEMESTA sesuai dokumen acuan PDF.
  */
 export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
   deliveryOrder,
 }) => {
-  const statusLabel =
-    deliveryOrder.status === 'DELIVERED'
-      ? 'Diterima'
-      : deliveryOrder.status === 'SHIPPED'
-        ? 'Dalam Pengiriman'
-        : 'Menunggu Pengiriman';
-
-  const totalQty = deliveryOrder.items.reduce((sum, item) => sum + (item.quantity || 0), 0);
-
-  const metaRows = [
-    { label: 'No. Surat Jalan', value: deliveryOrder.do_number, bold: true },
-    { label: 'Tanggal Kirim', value: formatTanggalIndonesia(deliveryOrder.delivery_date) },
-    { label: 'Ref. Faktur', value: deliveryOrder.sale_receipt_number || '-' },
-    ...(deliveryOrder.revision_count && deliveryOrder.revision_count > 0
-      ? [{ label: 'Status Revisi', value: `Revisi ke-${deliveryOrder.revision_count}`, bold: true }]
-      : []),
-  ];
-
   return (
-    <div className="bg-white text-black font-sans text-xs leading-normal space-y-5 max-w-[760px] mx-auto">
-      <DocumentKopHeader
-        title="SURAT JALAN"
-        subtitle="Gudang Pusat Distribusi & Logistik Ekspedisi"
-        metaRows={metaRows}
-      />
-
-      {/* Recipient & Fleet Info */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 border border-black p-3.5">
-        <div className="space-y-1">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
-            Kepada Yth. (Tujuan Pengiriman)
-          </p>
-          <p className="text-sm font-bold text-black">{deliveryOrder.customer_name}</p>
-          <p className="text-[11px] text-neutral-800">{deliveryOrder.shipping_address}</p>
-          <p className="text-[11px] text-neutral-700">
-            Telp: {deliveryOrder.customer_phone || '-'}
-          </p>
+    <div className="bg-white text-black font-sans text-[11px] leading-snug space-y-4 max-w-[760px] mx-auto">
+      {/* Header Kop */}
+      <header className="flex items-start justify-between gap-4 pb-1">
+        <div className="flex items-start gap-3">
+          <img
+            src="/logo scs.png"
+            alt="Logo PT. Surya Cerah Semesta"
+            className="h-14 w-auto object-contain shrink-0 mt-0.5"
+          />
+          <div>
+            <p className="text-[15px] font-bold tracking-tight text-[#1e293b] leading-tight uppercase">
+              PT. SURYA CERAH
+              <br />
+              SEMESTA
+            </p>
+            <p className="text-[10px] text-slate-600 leading-snug mt-1">
+              Jl. Pemuda No. 83, Kutabanjarnegara,
+              <br />
+              Kec. Banjarnegara, Kab. Banjarnegara, Jawa
+              <br />
+              Tengah, 53471
+            </p>
+          </div>
         </div>
 
-        <div className="space-y-1 sm:border-l print:border-l sm:border-neutral-300 print:border-neutral-300 sm:pl-4 print:pl-4">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
-            Informasi Armada &amp; Pengiriman
-          </p>
-          <p className="text-[11px] text-neutral-800">
-            Pengemudi / Sopir:{' '}
-            <strong className="text-black">{deliveryOrder.driver_name || '-'}</strong>
-          </p>
-          <p className="text-[11px] text-neutral-800">
-            No. Polisi Armada:{' '}
-            <strong className="font-mono text-black">{deliveryOrder.vehicle_number || '-'}</strong>
-          </p>
-          <p className="text-[11px] text-neutral-800">
-            Status: <strong className="uppercase text-black">{statusLabel}</strong>
-          </p>
+        <div className="text-right">
+          <h1 className="text-[15px] font-bold tracking-wide text-[#1e293b] uppercase leading-tight">
+            FORMULIR PENGIRIMAN
+            <br />
+            BARANG
+          </h1>
         </div>
-      </div>
+      </header>
 
-      <p className="text-[11px] text-neutral-800">
-        Mohon diterima dengan baik barang-barang di bawah ini sesuai dengan rincian berikut:
-      </p>
+      {/* Tabel Metadata Pengiriman */}
+      <table className="w-full border-collapse border border-slate-300 text-[11px]">
+        <tbody>
+          <tr>
+            <td className="w-[15%] bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              NO
+            </td>
+            <td className="w-[33%] border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.do_number}
+            </td>
+            <td className="w-[14%] bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              TUJUAN
+            </td>
+            <td className="w-[38%] border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.customer_name}
+            </td>
+          </tr>
+          <tr>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              GUDANG
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              SCS-BNA
+            </td>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              NOPOL
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.vehicle_number || '-'}
+            </td>
+          </tr>
+          <tr>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              TOTAL ITEM
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.items.length}
+            </td>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              DRIVER
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.driver_name || 'Sodik'}
+            </td>
+          </tr>
+          <tr>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5"></td>
+            <td className="border border-slate-300 px-2.5 py-1.5"></td>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              NO HP
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {deliveryOrder.customer_phone || '-'}
+            </td>
+          </tr>
+        </tbody>
+      </table>
 
-      {/* Items Table */}
-      <table className="w-full border-collapse border border-black text-xs">
+      {/* Tabel Barang Sesuai Formulir Pengiriman Barang */}
+      <table className="w-full border-collapse border border-slate-400 text-[11px]">
         <thead>
-          <tr className="bg-neutral-100 border-b border-black text-[10px] font-bold uppercase tracking-wider text-black">
-            <th className="border-r border-black py-2 px-2.5 text-center w-10">No</th>
-            <th className="border-r border-black py-2 px-3 text-left">Nama Barang / Deskripsi</th>
-            <th className="border-r border-black py-2 px-2.5 text-center w-16">Jumlah</th>
-            <th className="border-r border-black py-2 px-2.5 text-center w-24">Satuan</th>
-            <th className="py-2 px-3 text-left w-44">Keterangan</th>
+          <tr className="bg-[#eef2f6] text-[#1e293b] font-bold uppercase text-[10px]">
+            <th rowSpan={2} className="border border-slate-400 py-1.5 px-2 text-center w-10">
+              NO
+            </th>
+            <th rowSpan={2} className="border border-slate-400 py-1.5 px-3 text-center">
+              NAMA BARANG
+            </th>
+            <th colSpan={2} className="border border-slate-400 py-1 px-2 text-center">
+              JUMLAH
+            </th>
+            <th colSpan={2} className="border border-slate-400 py-1 px-2 text-center">
+              KETERANGAN
+            </th>
+          </tr>
+          <tr className="bg-[#eef2f6] text-[#1e293b] font-bold uppercase text-[10px]">
+            <th className="border border-slate-400 py-1 px-2 text-center w-20">BARANG</th>
+            <th className="border border-slate-400 py-1 px-2 text-center w-20">SATUAN</th>
+            <th className="border border-slate-400 py-1 px-2 text-center w-20">SESUAI</th>
+            <th className="border border-slate-400 py-1 px-2 text-center w-24 leading-tight">
+              TIDAK
+              <br />
+              SESUAI
+            </th>
           </tr>
         </thead>
         <tbody>
           {deliveryOrder.items.map((item, idx) => (
-            <tr key={item.product_id || idx} className="border-b border-neutral-300">
-              <td className="border-r border-black py-2 px-2.5 text-center font-mono text-neutral-700">
+            <tr key={item.product_id || idx} className="border-b border-slate-300">
+              <td className="border border-slate-300 py-1.5 px-2 text-center font-bold text-slate-800">
                 {idx + 1}
               </td>
-              <td className="border-r border-black py-2 px-3 font-semibold text-black">
+              <td className="border border-slate-300 py-1.5 px-2.5 text-left text-black">
                 {item.product_name}
               </td>
-              <td className="border-r border-black py-2 px-2.5 text-center font-black tabular-nums">
+              <td className="border border-slate-300 py-1.5 px-2 text-right font-bold tabular-nums text-black">
                 {item.quantity}
               </td>
-              <td className="border-r border-black py-2 px-2.5 text-center text-neutral-800">
+              <td className="border border-slate-300 py-1.5 px-2 text-center text-slate-800">
                 {item.unit}
               </td>
-              <td className="py-2 px-3 text-[11px] text-neutral-700">
-                {item.notes || 'Kondisi baik & lengkap'}
-              </td>
+              <td className="border border-slate-300 py-1.5 px-2"></td>
+              <td className="border border-slate-300 py-1.5 px-2"></td>
             </tr>
           ))}
         </tbody>
-        <tfoot>
-          <tr className="bg-neutral-50 border-t border-black text-[11px] font-bold text-black">
-            <td colSpan={2} className="border-r border-black py-2 px-3 text-right">
-              Total ({deliveryOrder.items.length} jenis barang)
-            </td>
-            <td className="border-r border-black py-2 px-2.5 text-center tabular-nums">
-              {totalQty}
-            </td>
-            <td colSpan={2} className="py-2 px-3 text-neutral-700 font-normal">
-              Unit / Kemasan
-            </td>
-          </tr>
-        </tfoot>
       </table>
 
-      {/* Notes & Handover Clause */}
-      <div className="border border-neutral-400 p-3 text-[10px] text-neutral-800 space-y-1">
-        {deliveryOrder.notes && (
-          <p>
-            <strong>Catatan Pengiriman:</strong> {deliveryOrder.notes}
-          </p>
-        )}
-        <p>
-          <strong>Perhatian:</strong> Barang yang telah diterima dan ditandatangani pada Surat Jalan
-          ini dianggap telah diperiksa jumlah dan kondisinya dalam keadaan baik dan lengkap. Klaim
-          kekurangan atau kerusakan fisik wajib dicatat pada saat serah terima.
+      {/* Catatan / Returan apabila ada */}
+      {(deliveryOrder.return_notes || deliveryOrder.notes) && (
+        <div className="border border-slate-300 px-3 py-2 text-[10.5px] text-slate-800 space-y-0.5">
+          {deliveryOrder.notes && (
+            <p>
+              <strong>Catatan Pengiriman:</strong> {deliveryOrder.notes}
+            </p>
+          )}
+          {deliveryOrder.return_notes && (
+            <p className="text-[#b91c1c]">
+              <strong>Catatan Returan / Tidak Sesuai:</strong> {deliveryOrder.return_notes}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Tanggal & Tabel Tanda Tangan 3 Kolom + Cap */}
+      <div className="space-y-1.5 pt-2 break-inside-avoid print:break-inside-avoid">
+        <p className="text-right font-bold text-[11px] text-black">
+          Banjarnegara, {formatTanggalIndonesia(deliveryOrder.delivery_date)}
         </p>
+        <table className="w-full border-collapse border border-slate-400 text-[11px]">
+          <thead>
+            <tr className="bg-[#eef2f6] text-[#1e293b] font-bold">
+              <th className="border border-slate-400 py-1.5 px-2 text-center w-1/3">
+                SCS • PT. SURYA CERAH SEMESTA
+              </th>
+              <th className="border border-slate-400 py-1.5 px-2 text-center w-1/3">
+                Driver
+              </th>
+              <th className="border border-slate-400 py-1.5 px-2 text-center w-1/3">
+                Penerima
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
+                <img
+                  src="/cap.png"
+                  alt="Cap PT. Surya Cerah Semesta"
+                  className="h-12 w-auto mx-auto mb-2 object-contain"
+                />
+                <p className="font-bold underline text-black">Diki</p>
+                <p className="text-[10px] text-slate-700">Sie. Admin Gudang PT. SCS</p>
+              </td>
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
+                <p className="text-slate-700">
+                  ( {deliveryOrder.driver_name || '........................................'} )
+                </p>
+              </td>
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
+                <p className="text-slate-700">
+                  ( ........................................ )
+                </p>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
-      {/* 3-Column Signatures */}
-      <div className="grid grid-cols-3 gap-6 pt-8 text-center text-xs">
-        <div>
-          <p className="text-neutral-700 mb-16">Pengirim / Bagian Gudang,</p>
-          <p className="font-bold text-black border-t border-black pt-1.5 inline-block min-w-[140px]">
-            Admin Gudang
-          </p>
-        </div>
-        <div>
-          <p className="text-neutral-700 mb-16">Pengemudi / Sopir,</p>
-          <p className="font-bold text-black border-t border-black pt-1.5 inline-block min-w-[140px]">
-            {deliveryOrder.driver_name || 'Sopir Ekspedisi'}
-          </p>
-        </div>
-        <div>
-          <p className="text-neutral-700 mb-16">Penerima Barang,</p>
-          <p className="font-bold text-black border-t border-black pt-1.5 inline-block min-w-[140px]">
-            {deliveryOrder.customer_name}
-          </p>
-        </div>
+      {/* Footer Resmi */}
+      <div className="pt-2 text-[10px] text-slate-500 flex justify-between border-t border-slate-200">
+        <span>PT. SURYA CERAH SEMESTA — Formulir Pengiriman Barang</span>
+        <span>{deliveryOrder.do_number}</span>
       </div>
     </div>
   );

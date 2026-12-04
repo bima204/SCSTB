@@ -13,10 +13,13 @@ import {
   TrendingUp,
   Boxes,
   Filter,
+  Download,
+  Printer,
 } from 'lucide-react';
 import { Product, User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RupiahInput } from '../../components/common/RupiahInput';
+import { PopupAlertModal } from '../../components/common/PopupAlertModal';
 
 interface ProductsManagementPageProps {
   currentUser: User;
@@ -24,6 +27,9 @@ interface ProductsManagementPageProps {
 
 export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ currentUser }) => {
   const isOwnerReadOnly = false;
+  const isAccountantOnlyPrice = currentUser.role === 'accountant';
+  const canManageProducts = currentUser.role === 'admin' || currentUser.role === 'owner';
+  const canManageSellingPrice = currentUser.role === 'accountant' || currentUser.role === 'owner';
   const [products, setProducts] = useState<Product[]>(() => mockDatabaseService.getProducts());
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -153,6 +159,100 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
   const totalPhysicalUnits = products.reduce((acc, curr) => acc + curr.current_stock, 0);
   const totalValuation = products.reduce((acc, curr) => acc + curr.current_stock * curr.cost_price, 0);
 
+  const handleExportStockExcel = () => {
+    const headers = [
+      'SKU',
+      'Barcode',
+      'Nama Barang',
+      'Kategori',
+      'Satuan',
+      'HPP (Rp)',
+      ...(canManageSellingPrice ? ['Harga Jual (Rp)'] : []),
+      'Stok Sistem',
+      'Batas Min',
+      'Stok Fisik (Cross-Check)',
+    ];
+    const rows = [
+      headers,
+      ...filteredProducts.map((p) => [
+        p.sku,
+        p.barcode,
+        p.name.replace(/"/g, '""'),
+        p.category,
+        p.unit,
+        String(p.cost_price || 0),
+        ...(canManageSellingPrice ? [String(p.selling_price || 0)] : []),
+        String(p.current_stock || 0),
+        String(p.min_stock_alert || 0),
+        '',
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Data-Stok-CrossCheck-SCS-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportStockPDF = () => {
+    const win = window.open('', '_blank', 'width=900,height=700');
+    if (!win) {
+      window.print();
+      return;
+    }
+    const today = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+    const rowsHtml = filteredProducts
+      .map(
+        (p, idx) => `
+      <tr>
+        <td style="text-align:center">${idx + 1}</td>
+        <td style="font-family:monospace">${p.sku}</td>
+        <td><strong>${p.name}</strong></td>
+        <td style="text-align:center">${p.category}</td>
+        <td style="text-align:center">${p.unit}</td>
+        <td style="text-align:right;font-family:monospace">Rp ${p.cost_price.toLocaleString('id-ID')}</td>
+        <td style="text-align:center;font-weight:bold">${p.current_stock}</td>
+        <td style="text-align:center">________</td>
+        <td></td>
+      </tr>`
+      )
+      .join('');
+
+    win.document.write(`<!doctype html><html><head><title>Data Stok Gudang - SCS Banjarnegara</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm 14mm; }
+        body { font-family: system-ui, sans-serif; color: #000; background: #fff; font-size: 11px; margin: 0; }
+        .head { display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        th, td { border: 1px solid #000; padding: 6px 8px; }
+        th { background: #f3f3f3; text-transform: uppercase; font-size: 10px; }
+        .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 36px; text-align: center; }
+        .line { margin-top: 56px; border-top: 1px solid #000; display: inline-block; min-width: 160px; padding-top: 4px; font-weight: bold; }
+      </style></head><body>
+      <div class="head">
+        <div><strong style="font-size:15px">SCS BANJARNEGARA</strong><br/>Laporan Data Stok Barang (Cross-Check Fisik)</div>
+        <div style="text-align:right">Tanggal: ${today}<br/>Total SKU: ${filteredProducts.length}</div>
+      </div>
+      <table>
+        <thead><tr>
+          <th style="width:28px">No</th><th>SKU</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
+          <th>HPP</th><th>Stok Sistem</th><th>Stok Fisik</th><th>Catatan Selisih</th>
+        </tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div class="signs">
+        <div>Admin Gudang,<br/><span class="line">Admin Gudang</span></div>
+        <div>Pemeriksa / Akuntan,<br/><span class="line">Pemeriksa</span></div>
+      </div>
+      </body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       {/* Page Header */}
@@ -167,8 +267,26 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {!isOwnerReadOnly && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportStockExcel}
+            className="px-3 py-2 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
+            title="Unduh data stok untuk cross-check di Excel"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Ekspor Excel</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportStockPDF}
+            className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+            title="Cetak / Simpan PDF lembar cross-check stok A4"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Ekspor PDF</span>
+          </button>
+          {canManageProducts && (
             <button
               type="button"
               onClick={handleOpenAdd}
@@ -181,28 +299,7 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
         </div>
       </div>
 
-      {notification && (
-        <div
-          className={`p-4 rounded-xl border flex items-start gap-3 shadow-xs ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          {notification.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-          )}
-          <div className="flex-1 text-xs">
-            <p className="font-semibold">{notification.type === 'success' ? 'Sukses' : 'Perhatian'}</p>
-            <p className="mt-0.5">{notification.message}</p>
-          </div>
-          <button onClick={() => setNotification(null)} className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer">
-            Tutup
-          </button>
-        </div>
-      )}
+      <PopupAlertModal alert={notification} onClose={() => setNotification(null)} />
 
       {/* KPI Stats Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -295,16 +392,20 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
 
         {/* Data Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full min-w-[680px] text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-medium uppercase tracking-wider text-[10px]">
                 <th className="px-5 py-3">Barang / SKU</th>
                 <th className="px-4 py-3">Kategori</th>
                 <th className="px-4 py-3 text-right">HPP (Biaya Beli)</th>
-                <th className="px-4 py-3 text-right">Harga Jual Kasir</th>
-                <th className="px-4 py-3 text-right">Margin / Profit</th>
+                {canManageSellingPrice && (
+                  <>
+                    <th className="px-4 py-3 text-right">Harga Jual</th>
+                    <th className="px-4 py-3 text-right">Margin / Profit</th>
+                  </>
+                )}
                 <th className="px-4 py-3 text-center">Stok Fisik</th>
-                <th className="px-5 py-3 text-right">Aksi</th>
+                {(canManageProducts || isAccountantOnlyPrice) && <th className="px-5 py-3 text-right">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -320,7 +421,101 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
                   const marginPct = p.selling_price > 0 ? ((margin / p.selling_price) * 100).toFixed(0) : '0';
                   const isLow = p.current_stock <= p.min_stock_alert;
 
-                  return (
+                  const handleExportStockExcel = () => {
+    const headers = [
+      'SKU',
+      'Barcode',
+      'Nama Barang',
+      'Kategori',
+      'Satuan',
+      'HPP (Rp)',
+      ...(canManageSellingPrice ? ['Harga Jual (Rp)'] : []),
+      'Stok Sistem',
+      'Batas Min',
+      'Stok Fisik (Cross-Check)',
+    ];
+    const rows = [
+      headers,
+      ...filteredProducts.map((p) => [
+        p.sku,
+        p.barcode,
+        p.name.replace(/"/g, '""'),
+        p.category,
+        p.unit,
+        String(p.cost_price || 0),
+        ...(canManageSellingPrice ? [String(p.selling_price || 0)] : []),
+        String(p.current_stock || 0),
+        String(p.min_stock_alert || 0),
+        '',
+      ]),
+    ];
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Data-Stok-CrossCheck-SCS-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportStockPDF = () => {
+    const win = window.open('', '_blank', 'width=900,height=700');
+    if (!win) {
+      window.print();
+      return;
+    }
+    const today = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+    const rowsHtml = filteredProducts
+      .map(
+        (p, idx) => `
+      <tr>
+        <td style="text-align:center">${idx + 1}</td>
+        <td style="font-family:monospace">${p.sku}</td>
+        <td><strong>${p.name}</strong></td>
+        <td style="text-align:center">${p.category}</td>
+        <td style="text-align:center">${p.unit}</td>
+        <td style="text-align:right;font-family:monospace">Rp ${p.cost_price.toLocaleString('id-ID')}</td>
+        <td style="text-align:center;font-weight:bold">${p.current_stock}</td>
+        <td style="text-align:center">________</td>
+        <td></td>
+      </tr>`
+      )
+      .join('');
+
+    win.document.write(`<!doctype html><html><head><title>Data Stok Gudang - SCS Banjarnegara</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm 14mm; }
+        body { font-family: system-ui, sans-serif; color: #000; background: #fff; font-size: 11px; margin: 0; }
+        .head { display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+        th, td { border: 1px solid #000; padding: 6px 8px; }
+        th { background: #f3f3f3; text-transform: uppercase; font-size: 10px; }
+        .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 36px; text-align: center; }
+        .line { margin-top: 56px; border-top: 1px solid #000; display: inline-block; min-width: 160px; padding-top: 4px; font-weight: bold; }
+      </style></head><body>
+      <div class="head">
+        <div><strong style="font-size:15px">SCS BANJARNEGARA</strong><br/>Laporan Data Stok Barang (Cross-Check Fisik)</div>
+        <div style="text-align:right">Tanggal: ${today}<br/>Total SKU: ${filteredProducts.length}</div>
+      </div>
+      <table>
+        <thead><tr>
+          <th style="width:28px">No</th><th>SKU</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
+          <th>HPP</th><th>Stok Sistem</th><th>Stok Fisik</th><th>Catatan Selisih</th>
+        </tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div class="signs">
+        <div>Admin Gudang,<br/><span class="line">Admin Gudang</span></div>
+        <div>Pemeriksa / Akuntan,<br/><span class="line">Pemeriksa</span></div>
+      </div>
+      </body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  };
+
+  return (
                     <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="px-5 py-3.5">
                         <div className="font-semibold text-slate-900">{p.name}</div>
@@ -342,14 +537,24 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
                       <td className="px-4 py-3.5 text-right font-mono text-slate-700 tabular-nums">
                         Rp {p.cost_price.toLocaleString('id-ID')}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
-                        Rp {p.selling_price.toLocaleString('id-ID')}
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <span className={`font-mono text-[11px] font-semibold tabular-nums ${margin >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          +Rp {margin.toLocaleString('id-ID')} ({marginPct}%)
-                        </span>
-                      </td>
+                      {canManageSellingPrice && (
+                        <>
+                          <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                            {p.selling_price > 0 ? (
+                              `Rp ${p.selling_price.toLocaleString('id-ID')}`
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-sans text-[10px] font-bold">
+                                Perlu Harga Jual
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <span className={`font-mono text-[11px] font-semibold tabular-nums ${margin >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              +Rp {margin.toLocaleString('id-ID')} ({marginPct}%)
+                            </span>
+                          </td>
+                        </>
+                      )}
                       <td className="px-4 py-3.5 text-center">
                         <span
                           className={`px-2 py-0.5 rounded font-mono font-bold text-[11px] tabular-nums ${
@@ -363,28 +568,42 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
                           {p.current_stock} {p.unit}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit(p)}
-                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer transition-colors"
-                            title="Edit Master Produk"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          {!isOwnerReadOnly && (
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(p)}
-                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer transition-colors"
-                              title="Hapus Master Produk"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
+                      {(canManageProducts || isAccountantOnlyPrice) && (
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {isAccountantOnlyPrice ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(p)}
+                                className="px-2.5 py-1 rounded-lg border border-lime-300 bg-lime-50 hover:bg-lime-100 text-lime-950 font-semibold text-[11px] cursor-pointer transition-colors inline-flex items-center gap-1"
+                                title="Atur Harga Jual"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                                <span>Harga Jual</span>
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEdit(p)}
+                                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer transition-colors"
+                                  title="Edit Master Produk"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(p)}
+                                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer transition-colors"
+                                  title="Hapus Master Produk"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -412,109 +631,135 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Nama Barang / Produk *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: Beras Ramos Super 5Kg"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                />
-              </div>
+              {isAccountantOnlyPrice ? (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div className="font-bold text-slate-900 text-sm">{name}</div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      SKU: {sku} &bull; {category} / {unit} &bull; HPP: Rp {costPrice.toLocaleString('id-ID')}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Harga Jual (Rp) *
+                    </label>
+                    <RupiahInput
+                      required
+                      value={sellingPrice}
+                      onChange={setSellingPrice}
+                      className="w-full px-3 py-2.5 rounded-xl bg-white border border-lime-400 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-900"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Nama Barang / Produk *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Beras Ramos Super 5Kg"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
+                    />
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Kode SKU Barang *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={sku}
-                    onChange={(e) => setSku(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Barcode EAN/UPC
-                  </label>
-                  <input
-                    type="text"
-                    value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Kode SKU Barang *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={sku}
+                        onChange={(e) => setSku(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Barcode EAN/UPC
+                      </label>
+                      <input
+                        type="text"
+                        value={barcode}
+                        onChange={(e) => setBarcode(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Kategori Barang
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Sembako, Minuman, dsb"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Satuan Unit
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="pcs, karung, pouch, kg"
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Kategori Barang
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Sembako, Minuman, dsb"
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Satuan Unit
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="pcs, karung, pouch, kg"
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    HPP / Biaya Beli Dasar (Rp)
-                  </label>
-                  <RupiahInput
-                    value={costPrice}
-                    onChange={setCostPrice}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Harga Jual Kasir (Rp) *
-                  </label>
-                  <RupiahInput
-                    required
-                    value={sellingPrice}
-                    onChange={setSellingPrice}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-800"
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        HPP / Biaya Beli Dasar (Rp)
+                      </label>
+                      <RupiahInput
+                        value={costPrice}
+                        onChange={setCostPrice}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                    {canManageSellingPrice && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Harga Jual (Rp) *
+                        </label>
+                        <RupiahInput
+                          required
+                          value={sellingPrice}
+                          onChange={setSellingPrice}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-800"
+                        />
+                      </div>
+                    )}
+                  </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Ambang Batas Peringatan Stok Minimum (Alert)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={minStockAlert}
-                  onChange={(e) => setMinStockAlert(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
-                />
-              </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Ambang Batas Peringatan Stok Minimum (Alert)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={minStockAlert}
+                      onChange={(e) => setMinStockAlert(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono focus:outline-none focus:border-slate-800"
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                 <button

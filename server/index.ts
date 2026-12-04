@@ -15,6 +15,8 @@ export const pool = mysql.createPool({
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'SIMAK',
+  decimalNumbers: true,
+  dateStrings: ['DATE'],
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
@@ -78,7 +80,24 @@ app.put('/api/users/:id', async (req, res) => {
     }
     if (updates.length > 0) {
       values.push(id);
-      await pool.query(`UPDATE users SET ${updates.join(', ')} WHERE id = ?;`, values);
+      const [result]: any = await pool.query(`UPDATE users SET ${updates.join(', ')} WHERE id = ?;`, values);
+      if (result.affectedRows === 0 && fields.name && fields.email && fields.role && fields.pin_code) {
+        await pool.query(
+          `INSERT INTO users (id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            fields.name,
+            fields.email,
+            fields.role,
+            fields.pin_code,
+            fields.shift_id || 'shift-pagi',
+            fields.daily_wage || 0,
+            fields.late_penalty_hourly || 0,
+            fields.is_active === false ? 0 : 1,
+          ]
+        );
+      }
     }
     res.json({ success: true });
   } catch (err: any) {
@@ -251,7 +270,7 @@ app.post('/api/purchases', async (req, res) => {
       creator_name,
     } = req.body;
 
-    const purchaseId = `tx-pur-${Date.now()}`;
+    const purchaseId = req.body.id || `tx-pur-${Date.now()}`;
 
     await conn.query(
       `INSERT INTO purchases_and_expenses 
@@ -363,7 +382,7 @@ app.post('/api/expenses', async (req, res) => {
       created_by,
     } = req.body;
 
-    const expenseId = `tx-exp-${Date.now()}`;
+    const expenseId = req.body.id || `tx-exp-${Date.now()}`;
 
     await conn.query(
       `INSERT INTO purchases_and_expenses 
@@ -520,25 +539,57 @@ app.post('/api/sales', async (req, res) => {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const { items, paymentMethod, paidAmount, user } = req.body;
+    const {
+      id: clientId,
+      receiptNumber: clientReceipt,
+      items,
+      paymentMethod,
+      paidAmount,
+      user,
+      customerName,
+      customerPhone,
+      customerAddress,
+      dueDate,
+      notes,
+    } = req.body;
 
-    const subtotal = items.reduce((acc: number, curr: any) => acc + curr.product.selling_price * curr.quantity, 0);
-    const totalCogs = items.reduce((acc: number, curr: any) => acc + curr.product.cost_price * curr.quantity, 0);
+    const getUnitPrice = (curr: any) => Number(curr.customUnitPrice ?? curr.product.selling_price) || 0;
+    const subtotal = items.reduce((acc: number, curr: any) => acc + getUnitPrice(curr) * curr.quantity, 0);
+    const totalCogs = items.reduce((acc: number, curr: any) => acc + (Number(curr.product.cost_price) || 0) * curr.quantity, 0);
     const grandTotal = subtotal;
-    const change = Math.max(0, paidAmount - grandTotal);
-    const receiptNumber = `TRX-${Date.now().toString().slice(-8)}`;
-    const saleId = `sale-${Date.now()}`;
+    const isCredit = paymentMethod === 'CREDIT';
+    const paymentStatus = isCredit || (Number(paidAmount) || 0) < grandTotal ? 'UNPAID' : 'PAID';
+    const change = isCredit ? 0 : Math.max(0, (Number(paidAmount) || 0) - grandTotal);
+    const receiptNumber = clientReceipt || `TRX-${Date.now().toString().slice(-8)}`;
+    const saleId = clientId || `sale-${Date.now()}`;
 
     // Insert sale
     await conn.query(
       `INSERT INTO sales 
-       (id, receipt_number, payment_method, subtotal_amount, discount_amount, grand_total, paid_amount, change_amount, total_cogs, cashier_id)
-       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-      [saleId, receiptNumber, paymentMethod, subtotal, grandTotal, paidAmount, change, totalCogs, user.id]
+       (id, receipt_number, payment_method, payment_status, subtotal_amount, discount_amount, grand_total, paid_amount, change_amount, total_cogs, cashier_id, customer_name, customer_phone, customer_address, due_date, notes)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        saleId,
+        receiptNumber,
+        paymentMethod,
+        paymentStatus,
+        subtotal,
+        grandTotal,
+        isCredit ? 0 : paidAmount,
+        change,
+        totalCogs,
+        user.id,
+        customerName || null,
+        customerPhone || null,
+        customerAddress || null,
+        dueDate || null,
+        notes || null,
+      ]
     );
 
     // Insert sale items & deduct stock
     for (const i of items) {
+      const unitPrice = getUnitPrice(i);
       const saleItemId = `si-${Date.now()}-${i.product.id}`;
       await conn.query(
         `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price, unit_cogs, subtotal)
@@ -548,9 +599,9 @@ app.post('/api/sales', async (req, res) => {
           saleId,
           i.product.id,
           i.quantity,
-          i.product.selling_price,
+          unitPrice,
           i.product.cost_price,
-          i.product.selling_price * i.quantity,
+          unitPrice * i.quantity,
         ]
       );
 
@@ -568,21 +619,20 @@ app.post('/api/sales', async (req, res) => {
           -i.quantity,
           i.product.cost_price,
           receiptNumber,
-          `Penjualan Kasir POS #${receiptNumber}`,
+          `Penjualan / Tagihan #${receiptNumber}`,
           user.id,
         ]
       );
     }
 
-    // Auto-journal POS sale (APPROVED instantly)
-    const cashOrBank = paymentMethod === 'CASH' ? '1-101' : '1-102';
-    const desc = `Penjualan Kasir POS #${receiptNumber} (${paymentMethod})`;
+    // Auto-journal sale (Debit 1-103 Piutang Usaha for CREDIT, 1-101/1-102 otherwise)
+    const debitAccount = isCredit ? '1-103' : paymentMethod === 'CASH' ? '1-101' : '1-102';
+    const desc = `Tagihan Penjualan #${receiptNumber} (${paymentMethod})`;
 
-    // Debit Kas/Bank
     await conn.query(
       `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
        VALUES (?, ?, NOW(), 'SALE', ?, ?, ?, 0, ?, 'APPROVED', ?)`,
-      [`gl-${saleId}-dr-cash`, receiptNumber, saleId, cashOrBank, grandTotal, desc, user.id]
+      [`gl-${saleId}-dr-cash`, receiptNumber, saleId, debitAccount, grandTotal, desc, user.id]
     );
 
     // Credit Pendapatan Penjualan
@@ -656,10 +706,10 @@ app.get('/api/attendances', async (req, res) => {
 
 app.post('/api/attendances/clock-in', async (req, res) => {
   try {
-    const { user, shift, photoUrl, status, lateMinutes, calculatedWage } = req.body;
+    const { id, user, shift, photoUrl, status, lateMinutes, calculatedWage } = req.body;
     const today = new Date().toISOString().split('T')[0];
     const timeNow = new Date().toTimeString().split(' ')[0];
-    const attId = `att-${Date.now()}`;
+    const attId = id || `att-${Date.now()}`;
 
     await pool.query(
       `INSERT INTO attendances 
@@ -739,17 +789,17 @@ app.post('/api/delivery-orders', async (req, res) => {
   try {
     const d = req.body;
     await pool.query(
-      `INSERT INTO delivery_orders (id, do_number, sale_id, sale_receipt_number, customer_name, customer_phone, shipping_address, driver_name, vehicle_number, delivery_date, status, is_standalone, revision_count, items_json, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO delivery_orders (id, do_number, sale_id, sale_receipt_number, customer_name, customer_phone, shipping_address, driver_name, vehicle_number, delivery_date, status, is_standalone, revision_count, revised_at, return_notes, items_json, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
        customer_name=VALUES(customer_name), customer_phone=VALUES(customer_phone), shipping_address=VALUES(shipping_address),
        driver_name=VALUES(driver_name), vehicle_number=VALUES(vehicle_number), delivery_date=VALUES(delivery_date),
-       status=VALUES(status), revision_count=VALUES(revision_count), items_json=VALUES(items_json), notes=VALUES(notes)`,
+       status=VALUES(status), revision_count=VALUES(revision_count), revised_at=VALUES(revised_at), return_notes=VALUES(return_notes), items_json=VALUES(items_json), notes=VALUES(notes)`,
       [
         d.id, d.do_number, d.sale_id || null, d.sale_receipt_number || '-', d.customer_name,
         d.customer_phone || '-', d.shipping_address, d.driver_name || '-', d.vehicle_number || '-',
         d.delivery_date, d.status || 'SHIPPED', d.is_standalone ? 1 : 0, d.revision_count || 0,
-        JSON.stringify(d.items || []), d.notes || null,
+        d.revised_at || null, d.return_notes || null, JSON.stringify(d.items || []), d.notes || null,
       ]
     );
     res.json({ success: true });
@@ -820,13 +870,26 @@ app.post('/api/kitchen-orders', async (req, res) => {
   try {
     const k = req.body;
     await pool.query(
-      `INSERT INTO kitchen_orders (id, order_number, kitchen_name, kitchen_phone, kitchen_address, week_label, delivery_target_date, items_json, total_estimated_cost, total_selling_amount, status, linked_do_number, linked_invoice_number, notes, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE status=VALUES(status), linked_do_number=VALUES(linked_do_number), linked_invoice_number=VALUES(linked_invoice_number)`,
+      `INSERT INTO kitchen_orders (id, order_number, kitchen_name, kitchen_phone, kitchen_address, week_label, delivery_target_date, items_json, total_estimated_cost, total_selling_amount, status, rejection_reason, linked_do_number, linked_invoice_number, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         kitchen_name=VALUES(kitchen_name),
+         kitchen_phone=VALUES(kitchen_phone),
+         kitchen_address=VALUES(kitchen_address),
+         week_label=VALUES(week_label),
+         delivery_target_date=VALUES(delivery_target_date),
+         items_json=VALUES(items_json),
+         total_estimated_cost=VALUES(total_estimated_cost),
+         total_selling_amount=VALUES(total_selling_amount),
+         status=VALUES(status),
+         rejection_reason=VALUES(rejection_reason),
+         linked_do_number=VALUES(linked_do_number),
+         linked_invoice_number=VALUES(linked_invoice_number),
+         notes=VALUES(notes)`,
       [
         k.id, k.order_number, k.kitchen_name, k.kitchen_phone || '-', k.kitchen_address, k.week_label,
         k.delivery_target_date, JSON.stringify(k.items || []), k.total_estimated_cost || 0, k.total_selling_amount || 0,
-        k.status || 'REQUESTED', k.linked_do_number || null, k.linked_invoice_number || null, k.notes || null,
+        k.status || 'REQUESTED', k.rejection_reason || null, k.linked_do_number || null, k.linked_invoice_number || null, k.notes || null,
         k.created_by, k.created_at,
       ]
     );
@@ -875,10 +938,256 @@ app.post('/api/payroll-slips', async (req, res) => {
 });
 
 app.post('/api/sales/:id/settle', async (req, res) => {
+  const conn = await pool.getConnection();
   try {
-    await pool.query(
+    await conn.beginTransaction();
+    const saleId = req.params.id;
+    const { paymentMethod, userId } = req.body || {};
+
+    const [saleRows]: any = await conn.query(
+      `SELECT id, receipt_number, customer_name, grand_total, payment_status FROM sales WHERE id=?`,
+      [saleId]
+    );
+    if (saleRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Sale not found' });
+    }
+    const sale = saleRows[0];
+
+    await conn.query(
       `UPDATE sales SET payment_status='PAID', paid_amount=grand_total, change_amount=0 WHERE id=?`,
-      [req.params.id]
+      [saleId]
+    );
+
+    const [existingGl]: any = await conn.query(`SELECT id FROM general_ledger WHERE id=?`, [`gl-rcv-${saleId}-dr`]);
+    if (existingGl.length === 0 && Number(sale.grand_total) > 0) {
+      const cashAccount = paymentMethod === 'CASH' ? '1-101' : '1-102';
+      const payRef = `RCV-${Date.now().toString().slice(-6)}`;
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'SALE', ?, ?, ?, 0, ?, 'APPROVED', ?)`,
+        [
+          `gl-rcv-${saleId}-dr`,
+          payRef,
+          saleId,
+          cashAccount,
+          Number(sale.grand_total),
+          `Pelunasan Piutang ${sale.customer_name || 'Dapur MBG'} (#${sale.receipt_number})`,
+          userId || 'usr-accountant-1',
+        ]
+      );
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'SALE', ?, '1-103', 0, ?, ?, 'APPROVED', ?)`,
+        [
+          `gl-rcv-${saleId}-cr`,
+          payRef,
+          saleId,
+          Number(sale.grand_total),
+          `Pelunasan Piutang ${sale.customer_name || 'Dapur MBG'} (#${sale.receipt_number})`,
+          userId || 'usr-accountant-1',
+        ]
+      );
+    }
+
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.post('/api/sales/:id/unpay', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const saleId = req.params.id;
+    await conn.query(
+      `UPDATE sales SET payment_status='UNPAID', paid_amount=0, change_amount=0 WHERE id=?`,
+      [saleId]
+    );
+    await conn.query(
+      `DELETE FROM general_ledger WHERE id IN (?, ?)`,
+      [`gl-rcv-${saleId}-dr`, `gl-rcv-${saleId}-cr`]
+    );
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.put('/api/sales/:id', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const saleId = req.params.id;
+    const { items, subtotal_amount, grand_total, total_cogs, customer_name, customer_phone, customer_address, due_date, notes } = req.body;
+
+    await conn.query(
+      `UPDATE sales SET subtotal_amount=?, grand_total=?, total_cogs=?, customer_name=?, customer_phone=?, customer_address=?, due_date=?, notes=? WHERE id=?`,
+      [subtotal_amount, grand_total, total_cogs, customer_name || null, customer_phone || null, customer_address || null, due_date || null, notes || null, saleId]
+    );
+
+    if (Array.isArray(items)) {
+      await conn.query(`DELETE FROM sale_items WHERE sale_id=?`, [saleId]);
+      for (const it of items) {
+        await conn.query(
+          `INSERT INTO sale_items (id, sale_id, product_id, quantity, unit_price, unit_cogs, subtotal) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [it.id || `si-${Date.now()}-${it.product_id}`, saleId, it.product_id, it.quantity, it.unit_price, it.unit_cogs || 0, it.subtotal]
+        );
+      }
+    }
+
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.post('/api/sales/:id/lock', async (req, res) => {
+  try {
+    const locked = req.body?.is_invoice_locked ? 1 : 0;
+    await pool.query(`UPDATE sales SET is_invoice_locked=? WHERE id=?`, [locked, req.params.id]);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/purchases/:id/pay', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const purchaseId = req.params.id;
+    const { paymentAmount, userId, invoiceNumber, supplierName } = req.body;
+    const paidAt = new Date().toISOString();
+
+    await conn.query(`UPDATE purchases_and_expenses SET is_paid=1, paid_at=? WHERE id=?`, [paidAt, purchaseId]);
+
+    const [existingGl]: any = await conn.query(`SELECT id FROM general_ledger WHERE id=?`, [`gl-pay-${purchaseId}-dr`]);
+    if (existingGl.length === 0) {
+      const payRef = `PAY-DEBT-${Date.now().toString().slice(-6)}`;
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'PURCHASE', ?, '2-101', ?, 0, ?, 'APPROVED', ?)`,
+        [`gl-pay-${purchaseId}-dr`, payRef, purchaseId, paymentAmount, `Pelunasan Utang Pemasok Faktur #${invoiceNumber} (${supplierName || ''})`, userId]
+      );
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'PURCHASE', ?, '1-102', 0, ?, ?, 'APPROVED', ?)`,
+        [`gl-pay-${purchaseId}-cr`, payRef, purchaseId, paymentAmount, `Transfer Bank Pelunasan Utang #${invoiceNumber}`, userId]
+      );
+    }
+
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.post('/api/stock-adjustments', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { productId, productName, quantity, costPrice, reason, userId, userName } = req.body;
+    const lossAmount = Number(quantity) * Number(costPrice);
+    const adjRef = `ADJ-${Date.now().toString().slice(-6)}`;
+
+    await conn.query(`UPDATE products SET current_stock = GREATEST(0, current_stock - ?) WHERE id=?`, [quantity, productId]);
+    await conn.query(
+      `INSERT INTO stock_movements (id, product_id, movement_type, quantity, cost_at_time, reference_id, reason, performed_by)
+       VALUES (?, ?, 'OUT_DAMAGED', ?, ?, ?, ?, ?)`,
+      [`sm-adj-${Date.now()}`, productId, -Math.abs(quantity), costPrice, adjRef, reason, userName || userId]
+    );
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'ADJUSTMENT', ?, '5-104', ?, 0, ?, 'APPROVED', ?)`,
+      [`gl-adj-${Date.now()}-dr`, adjRef, productId, lossAmount, `Beban Barang Rusak/Selisih: ${productName} (${reason})`, userId]
+    );
+    await conn.query(
+      `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+       VALUES (?, ?, NOW(), 'ADJUSTMENT', ?, '1-104', 0, ?, ?, 'APPROVED', ?)`,
+      [`gl-adj-${Date.now()}-cr`, adjRef, productId, lossAmount, `Pengurangan Persediaan Barang Rusak: ${productName}`, userId]
+    );
+
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+app.post('/api/payroll/generate', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { attendanceIds, payRef, totalPaid, period, accountantId } = req.body;
+    if (Array.isArray(attendanceIds) && attendanceIds.length > 0) {
+      await conn.query(
+        `UPDATE attendances SET is_paid=1, payroll_reference_id=? WHERE id IN (?)`,
+        [payRef, attendanceIds]
+      );
+    }
+    if (totalPaid > 0) {
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'PAYROLL', ?, '5-102', ?, 0, ?, 'APPROVED', ?)`,
+        [`gl-${payRef}-dr`, payRef, payRef, totalPaid, `Beban Gaji Karyawan Periode ${period}`, accountantId]
+      );
+      await conn.query(
+        `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'PAYROLL', ?, '1-102', 0, ?, ?, 'APPROVED', ?)`,
+        [`gl-${payRef}-cr`, payRef, payRef, totalPaid, `Transfer Bank Gaji Karyawan (${period})`, accountantId]
+      );
+    }
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err: any) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 12. APP SETTINGS (Payroll Disbursement Day, etc.)
+app.get('/api/settings', async (req, res) => {
+  try {
+    const [rows]: any = await pool.query('SELECT setting_key, setting_value FROM app_settings;');
+    const settings: Record<string, string> = {};
+    for (const r of rows) {
+      settings[r.setting_key] = r.setting_value;
+    }
+    res.json(settings);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/settings', async (req, res) => {
+  try {
+    const { key, value } = req.body;
+    await pool.query(
+      `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)`,
+      [key, String(value)]
     );
     res.json({ success: true });
   } catch (err: any) {

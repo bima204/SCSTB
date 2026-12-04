@@ -8,7 +8,8 @@ interface PosTerminalPageProps {
   currentUser: User;
 }
 
-export const PosTerminalPage: React.FC<PosTerminalPageProps> = ({ currentUser: _currentUser }) => {
+export const PosTerminalPage: React.FC<PosTerminalPageProps> = ({ currentUser }) => {
+  const canManageSellingPrice = currentUser.role === 'accountant' || currentUser.role === 'owner';
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [products, setProducts] = useState<Product[]>(() => mockDatabaseService.getProducts());
@@ -169,10 +170,18 @@ export const PosTerminalPage: React.FC<PosTerminalPageProps> = ({ currentUser: _
 
                 <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                   <div className="whitespace-nowrap min-w-0 truncate">
-                    <span className="text-xs font-bold text-slate-900 tabular-nums">
-                      Rp {Number(p.selling_price).toLocaleString('id-ID')}
-                    </span>
-                    <span className="text-[11px] text-slate-400">/{p.unit}</span>
+                    {canManageSellingPrice ? (
+                      <>
+                        <span className="text-xs font-bold text-slate-900 tabular-nums">
+                          Rp {Number(p.selling_price).toLocaleString('id-ID')}
+                        </span>
+                        <span className="text-[11px] text-slate-400">/{p.unit}</span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-slate-600">
+                        Satuan: {p.unit}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -296,15 +305,17 @@ export const PosTerminalPage: React.FC<PosTerminalPageProps> = ({ currentUser: _
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono text-right"
                   />
                 </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Harga Jual (Rp):</label>
-                  <RupiahInput
-                    required
-                    value={formSellingPrice}
-                    onChange={setFormSellingPrice}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-right"
-                  />
-                </div>
+                {canManageSellingPrice && (
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">Harga Jual (Rp):</label>
+                    <RupiahInput
+                      required
+                      value={formSellingPrice}
+                      onChange={setFormSellingPrice}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-right"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">

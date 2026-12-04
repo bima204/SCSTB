@@ -9,6 +9,7 @@ import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { CashierDashboardPage } from './pages/cashier/CashierDashboardPage';
 import { AccountantDashboardPage } from './pages/accountant/AccountantDashboardPage';
 import { ExecutiveDashboardPage } from './pages/owner/ExecutiveDashboardPage';
+import { SalarySettingsPage } from './pages/owner/SalarySettingsPage';
 import { PurchaseReceivePage } from './pages/admin/PurchaseReceivePage';
 import { ProductsManagementPage } from './pages/admin/ProductsManagementPage';
 import { PosTerminalPage } from './pages/cashier/PosTerminalPage';
@@ -24,7 +25,8 @@ const AUTH_STORAGE_KEY = 'SIMAK_IS_AUTHENTICATED';
 export function App() {
   const [currentUser, setCurrentUser] = useState<User>(() => mockDatabaseService.getCurrentUser());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem(AUTH_STORAGE_KEY) === 'true';
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    return sessionStorage.getItem(AUTH_STORAGE_KEY) === 'true';
   });
   const [isSynced, setIsSynced] = useState<boolean>(false);
 
@@ -40,7 +42,7 @@ export function App() {
   }, []);
 
   const getDefaultPageForRole = (role: UserRole, user?: User): ActivePage => {
-    if (isDistributorUser(user)) return 'delivery-order-list';
+    if (role === 'distribusi' || isDistributorUser(user)) return 'delivery-order-list';
     if (role === 'admin' || role === 'cashier') return 'admin-dashboard';
     if (role === 'accountant') return 'accountant-dashboard';
     return 'executive-dashboard';
@@ -52,12 +54,13 @@ export function App() {
     mockDatabaseService.setCurrentUser(user);
     setCurrentUser(user);
     setIsAuthenticated(true);
-    localStorage.setItem(AUTH_STORAGE_KEY, 'true');
+    sessionStorage.setItem(AUTH_STORAGE_KEY, 'true');
     setActivePage(getDefaultPageForRole(user.role, user));
   };
 
   const handleLogout = () => {
     setIsAuthenticated(false);
+    sessionStorage.removeItem(AUTH_STORAGE_KEY);
     localStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
@@ -116,74 +119,45 @@ export function App() {
       case 'verification-queue':
         return <VerificationQueuePage currentUser={currentUser} />;
       case 'financial-reports':
-      case 'report-pl':
-        return (
-          <FinancialReportsPage
-            initialReport="PL"
-            onNavigate={(rep) =>
-              setActivePage(
-                rep === 'PL'
-                  ? 'report-pl'
-                  : rep === 'GL'
-                  ? 'report-gl'
-                  : rep === 'CF'
-                  ? 'report-cf'
-                  : 'report-sc'
-              )
-            }
-          />
-        );
+      case 'report-gj':
       case 'report-gl':
-        return (
-          <FinancialReportsPage
-            initialReport="GL"
-            onNavigate={(rep) =>
-              setActivePage(
-                rep === 'PL'
-                  ? 'report-pl'
-                  : rep === 'GL'
-                  ? 'report-gl'
-                  : rep === 'CF'
-                  ? 'report-cf'
-                  : 'report-sc'
-              )
-            }
-          />
-        );
+      case 'report-pl':
+      case 'report-bs':
       case 'report-cf':
+      case 'report-sc': {
+        const initialRep =
+          activePage === 'report-gj'
+            ? 'GJ'
+            : activePage === 'report-gl'
+              ? 'GL'
+              : activePage === 'report-bs'
+                ? 'BS'
+                : activePage === 'report-cf'
+                  ? 'CF'
+                  : activePage === 'report-sc'
+                    ? 'SC'
+                    : 'PL';
         return (
           <FinancialReportsPage
-            initialReport="CF"
+            initialReport={initialRep}
             onNavigate={(rep) =>
               setActivePage(
-                rep === 'PL'
-                  ? 'report-pl'
+                rep === 'GJ'
+                  ? 'report-gj'
                   : rep === 'GL'
-                  ? 'report-gl'
-                  : rep === 'CF'
-                  ? 'report-cf'
-                  : 'report-sc'
+                    ? 'report-gl'
+                    : rep === 'PL'
+                      ? 'report-pl'
+                      : rep === 'BS'
+                        ? 'report-bs'
+                        : rep === 'CF'
+                          ? 'report-cf'
+                          : 'report-sc'
               )
             }
           />
         );
-      case 'report-sc':
-        return (
-          <FinancialReportsPage
-            initialReport="SC"
-            onNavigate={(rep) =>
-              setActivePage(
-                rep === 'PL'
-                  ? 'report-pl'
-                  : rep === 'GL'
-                  ? 'report-gl'
-                  : rep === 'CF'
-                  ? 'report-cf'
-                  : 'report-sc'
-              )
-            }
-          />
-        );
+      }
       case 'payroll-management':
         return (
           <PayrollManagementPage
@@ -204,6 +178,8 @@ export function App() {
             }
           />
         );
+      case 'salary-settings':
+        return currentUser.role === 'owner' ? <SalarySettingsPage /> : <ExecutiveDashboardPage />;
       default:
         return <ExecutiveDashboardPage />;
     }

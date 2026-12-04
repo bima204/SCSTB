@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   CheckSquare,
   ShieldCheck,
@@ -12,9 +12,15 @@ import {
   Package,
   Filter,
   Search,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  X,
 } from 'lucide-react';
 import { User, PurchaseAndExpense } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { formatTanggalWIB } from '../../utils/dateFormat';
+import { PopupAlertModal, PopupAlertState } from '../../components/common/PopupAlertModal';
 
 interface VerificationQueuePageProps {
   currentUser: User;
@@ -32,6 +38,9 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [zoomLevel, setZoomLevel] = useState(1);
+  const [isAllQueueModalOpen, setIsAllQueueModalOpen] = useState(false);
+  const [popupAlert, setPopupAlert] = useState<PopupAlertState | null>(null);
+  const queueScrollRef = useRef<HTMLDivElement | null>(null);
 
   const filteredTransactions = transactions.filter((t) => {
     const matchesStatus = statusFilter === 'ALL' || t.status === statusFilter;
@@ -43,8 +52,13 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
   });
 
   const pendingList = transactions.filter((t) => t.status === 'PENDING');
-  const selectedTx = transactions.find((t) => t.id === selectedTxId);
-  const journals = mockDatabaseService.getJournals().filter((j) => j.source_document_id === selectedTxId);
+  const activeTxId = filteredTransactions.some((t) => t.id === selectedTxId)
+    ? selectedTxId
+    : filteredTransactions[0]?.id || '';
+  const selectedTx = filteredTransactions.find((t) => t.id === activeTxId);
+  const journals = selectedTx
+    ? mockDatabaseService.getJournals().filter((j) => j.source_document_id === selectedTx.id)
+    : [];
 
   const refreshList = () => {
     const updated = mockDatabaseService.getPurchasesAndExpenses();
@@ -57,18 +71,33 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
   const handleApprove = () => {
     if (!selectedTx) return;
     mockDatabaseService.approveTransaction(selectedTx.id, currentUser);
+    setPopupAlert({
+      type: 'success',
+      title: 'Transaksi Disetujui!',
+      message: `Dokumen ${selectedTx.invoice_number} berhasil diverifikasi dan jurnal resmi telah diposting ke Buku Besar.`,
+    });
     refreshList();
   };
 
   const handleRejectConfirm = () => {
     if (!selectedTx) return;
     if (!rejectReason.trim()) {
-      alert('Alasan penolakan wajib diisi!');
+      setPopupAlert({
+        type: 'error',
+        title: 'Alasan Wajib Diisi',
+        message: 'Masukkan alasan penolakan terlebih dahulu sebelum menolak transaksi.',
+      });
       return;
     }
+    const inv = selectedTx.invoice_number;
     mockDatabaseService.rejectTransaction(selectedTx.id, currentUser, rejectReason);
     setRejectModalOpen(false);
     setRejectReason('');
+    setPopupAlert({
+      type: 'success',
+      title: 'Transaksi Ditolak',
+      message: `Dokumen ${inv} berhasil ditolak dan jurnal terkait telah dibatalkan (rollback).`,
+    });
     refreshList();
   };
 
@@ -114,41 +143,87 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-0">
         {/* Left Sub-column: Queue selector & Visual Inspector */}
         <div className="lg:col-span-7 flex flex-col gap-3 min-h-0">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0">
-            {filteredTransactions.map((tx) => {
-              const isSelected = tx.id === selectedTxId;
-              let badgeColor = 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200';
-              if (tx.status === 'APPROVED') badgeColor = 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200';
-              if (tx.status === 'REJECTED') badgeColor = 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-200';
+          <div className="rounded-2xl bg-slate-50/80 dark:bg-zinc-900/50 border border-slate-200/80 dark:border-zinc-800 p-2.5 space-y-2 shrink-0">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
+                Antrean Dokumen ({filteredTransactions.length})
+              </span>
+              {filteredTransactions.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => queueScrollRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-full border border-slate-200/80 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
+                    title="Geser ke kiri"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => queueScrollRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                    className="w-7 h-7 rounded-full border border-slate-200/80 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
+                    title="Geser ke kanan"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAllQueueModalOpen(true)}
+                    className="px-3 py-1 rounded-full border border-slate-200/80 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-100 text-slate-700 dark:text-zinc-200 text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs flex items-center gap-1.5"
+                    title="Lihat semua kartu transaksi dalam tampilan grid"
+                  >
+                    <LayoutGrid className="w-3 h-3 text-lime-600" />
+                    <span>Lihat Semua</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
-              return (
-                <button
-                  key={tx.id}
-                  onClick={() => {
-                    setSelectedTxId(tx.id);
-                    setZoomLevel(1);
-                  }}
-                  className={`p-3 rounded-lg border text-left shrink-0 w-52 transition-all cursor-pointer shadow-2xs ${
-                    isSelected
-                      ? 'border-zinc-900 dark:border-zinc-100 bg-white dark:bg-zinc-900 shadow-xs'
-                      : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950 hover:bg-white dark:hover:bg-zinc-900'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 truncate">{tx.invoice_number}</span>
-                    <span className={`text-[9px] font-semibold px-1.5 py-0.2 rounded border uppercase ${badgeColor}`}>
-                      {tx.status}
-                    </span>
-                  </div>
-                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                    {tx.transaction_type === 'PURCHASE' ? tx.supplier_name : tx.expense_category}
-                  </div>
-                  <div className="text-xs font-mono font-bold text-zinc-900 dark:text-zinc-100 mt-1 tabular-nums">
-                    Rp {tx.total_amount.toLocaleString('id-ID')}
-                  </div>
-                </button>
-              );
-            })}
+            <div
+              ref={queueScrollRef}
+              className="flex items-center gap-2.5 overflow-x-auto pb-0.5 min-w-0 scroll-smooth [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+            >
+              {filteredTransactions.length === 0 ? (
+                <div className="w-full p-4 rounded-xl border border-dashed border-slate-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950 text-center text-xs text-slate-400">
+                  Tidak ada transaksi dengan status yang dipilih.
+                </div>
+              ) : (
+                filteredTransactions.map((tx) => {
+                  const isSelected = tx.id === activeTxId;
+                  let badgeColor = 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200/80';
+                  if (tx.status === 'APPROVED') badgeColor = 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200/80';
+                  if (tx.status === 'REJECTED') badgeColor = 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-200/80';
+
+                  return (
+                    <button
+                      key={tx.id}
+                      onClick={() => {
+                        setSelectedTxId(tx.id);
+                        setZoomLevel(1);
+                      }}
+                      className={`p-3 rounded-xl border text-left shrink-0 w-52 transition-all cursor-pointer ${
+                        isSelected
+                          ? 'border-lime-500/80 bg-white dark:bg-zinc-900 ring-2 ring-lime-400/25 shadow-xs'
+                          : 'border-slate-200/70 dark:border-zinc-800 bg-white/75 dark:bg-zinc-950 hover:bg-white hover:border-slate-300 dark:hover:bg-zinc-900'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[10px] font-mono text-slate-400 dark:text-zinc-400 truncate">{tx.invoice_number}</span>
+                        <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-md border uppercase ${badgeColor}`}>
+                          {tx.status}
+                        </span>
+                      </div>
+                      <div className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
+                        {tx.transaction_type === 'PURCHASE' ? tx.supplier_name : tx.expense_category}
+                      </div>
+                      <div className="text-xs font-mono font-bold text-slate-900 dark:text-zinc-100 mt-1 tabular-nums">
+                        Rp {tx.total_amount.toLocaleString('id-ID')}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
 
           {selectedTx ? (
@@ -267,7 +342,7 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800">
                   <span className="text-[10px] text-slate-400 block">Tanggal Dokumen</span>
                   <span className="font-mono font-semibold text-slate-700 dark:text-zinc-200">
-                    {new Date(selectedTx.created_at).toLocaleString('id-ID')}
+                    {formatTanggalWIB(selectedTx.created_at)}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-100 dark:border-zinc-800">
@@ -403,6 +478,93 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
           </div>
         </div>
       )}
+      {/* Modal Lihat Semua Kartu Antrean (Grid) */}
+      {isAllQueueModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsAllQueueModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-3xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-2">
+                  <LayoutGrid className="w-4 h-4 text-lime-600" />
+                  <span>Semua Antrean Transaksi ({filteredTransactions.length})</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Pilih kartu transaksi di bawah untuk langsung melihat foto nota, fisik barang, dan jurnalnya.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAllQueueModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari No. Faktur, Supplier, atau Pengaju..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:border-slate-800"
+              />
+            </div>
+
+            <div className="overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pr-1">
+              {filteredTransactions.map((tx) => {
+                const isSelected = tx.id === activeTxId;
+                let badgeColor = 'bg-amber-50 text-amber-700 border-amber-200';
+                if (tx.status === 'APPROVED') badgeColor = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                if (tx.status === 'REJECTED') badgeColor = 'bg-rose-50 text-rose-700 border-rose-200';
+
+                return (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTxId(tx.id);
+                      setZoomLevel(1);
+                      setIsAllQueueModalOpen(false);
+                    }}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                      isSelected
+                        ? 'border-slate-900 bg-slate-50 shadow-sm'
+                        : 'border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-bold text-slate-700 truncate">
+                        {tx.invoice_number}
+                      </span>
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase ${badgeColor}`}>
+                        {tx.status}
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      {tx.transaction_type === 'PURCHASE' ? tx.supplier_name : tx.expense_category}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {formatTanggalWIB(tx.created_at)} &bull; {tx.creator_name || 'Admin'}
+                    </div>
+                    <div className="text-xs font-mono font-black text-slate-900 pt-1 border-t border-slate-100">
+                      Rp {tx.total_amount.toLocaleString('id-ID')}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      <PopupAlertModal alert={popupAlert} onClose={() => setPopupAlert(null)} />
     </div>
   );
 };

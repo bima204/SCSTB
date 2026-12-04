@@ -2,6 +2,10 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-sans: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
 :root {
   color-scheme: light;
 }
@@ -30,7 +34,7 @@ html.light, html.dark {
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Plus Jakarta Sans', 'Inter', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: #f0f2f5;
@@ -84,11 +88,9 @@ body {
 @keyframes fadeInSlideUp {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -140,9 +142,9 @@ button:not(:disabled):active {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Smooth page enter transition */
+/* Smooth page enter transition (opacity only so fixed modals never get trapped inside main) */
 .page-enter {
-  animation: fadeInSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeInSlideUp 0.2s ease-out;
 }
 
 /* ==========================================================================
@@ -205,50 +207,132 @@ html.dark body {
   color: #f4f4f5;
 }
 
-html.dark .bg-white:not(.a4-paper-preview):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .bg-white:not(.a4-paper-preview):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-white\/90:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-white\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-white\/75:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-white\/70:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   background-color: #18181b !important;
 }
 
 html.dark .bg-slate-50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-slate-50\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
 html.dark .bg-slate-50\/70:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
 html.dark .bg-slate-50\/60:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
-html.dark .bg-slate-50\/50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .bg-slate-50\/50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-50\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-50\/70:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-50\/50:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   background-color: #1f1f23 !important;
 }
 
-html.dark .bg-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .bg-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-slate-100\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   background-color: #27272a !important;
 }
 
-html.dark .bg-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .bg-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .bg-zinc-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   background-color: #27272a !important;
   border-color: #3f3f46 !important;
 }
 
-html.dark .text-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
-html.dark .text-zinc-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .text-slate-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400):not(.bg-lime-400 *):not(.bg-lime-500):not(.bg-lime-500 *),
+html.dark .text-zinc-900:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400):not(.bg-lime-400 *):not(.bg-lime-500):not(.bg-lime-500 *),
+html.dark .text-black:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400):not(.bg-lime-400 *) {
   color: #f4f4f5 !important;
 }
 
-html.dark .text-slate-800:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
-html.dark .text-slate-700:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .text-slate-800:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400 *),
+html.dark .text-zinc-800:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400 *),
+html.dark .text-slate-700:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400 *),
+html.dark .text-zinc-700:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *):not(.bg-lime-400 *) {
   color: #e4e4e7 !important;
 }
 
 html.dark .text-slate-600:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
-html.dark .text-slate-500:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .text-zinc-600:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-slate-500:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-zinc-500:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   color: #a1a1aa !important;
 }
 
-html.dark .text-slate-400:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .text-slate-400:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .text-zinc-400:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   color: #71717a !important;
 }
 
 html.dark .border-slate-200:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
 html.dark .border-slate-200\/90:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
 html.dark .border-slate-200\/80:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
-html.dark .border-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
+html.dark .border-slate-200\/70:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-slate-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-slate-300:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-zinc-200:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-zinc-100:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *),
+html.dark .border-zinc-300:not(.a4-paper-preview *):not(#print-sheet-portal *):not(.login-page-light *) {
   border-color: #27272a !important;
+}
+
+html.dark .divide-slate-100 > * + *,
+html.dark .divide-slate-200 > * + *,
+html.dark .divide-zinc-100 > * + * {
+  border-color: #27272a !important;
+}
+
+/* Dark mode pastel status badges & pills */
+html.dark .bg-emerald-50:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .bg-emerald-100:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+html.dark .text-emerald-700:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .text-emerald-800:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  color: #6ee7b7 !important;
+}
+
+html.dark .bg-rose-50:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .bg-rose-100:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+}
+html.dark .text-rose-700:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .text-rose-800:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  color: #fda4af !important;
+}
+
+html.dark .bg-amber-50:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .bg-amber-100:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+html.dark .text-amber-700:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .text-amber-800:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .text-amber-900:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  color: #fcd34d !important;
+}
+
+html.dark .bg-lime-50:not(.a4-paper-preview *):not(#print-sheet-portal *),
+html.dark .bg-lime-100:not(.a4-paper-preview *):not(#print-sheet-portal *) {
+  background-color: rgba(132, 204, 22, 0.15) !important;
+  border-color: rgba(132, 204, 22, 0.35) !important;
+}
+html.dark .bg-lime-50 .text-lime-900,
+html.dark .bg-lime-50 .text-lime-950,
+html.dark .bg-lime-100 .text-lime-900,
+html.dark .bg-lime-100 .text-lime-950,
+html.dark .text-lime-900:not(.bg-lime-400):not(.bg-lime-400 *):not(.bg-lime-500):not(.bg-lime-500 *),
+html.dark .text-lime-950:not(.bg-lime-400):not(.bg-lime-400 *):not(.bg-lime-500):not(.bg-lime-500 *) {
+  color: #bef264 !important;
+}
+
+html.dark .bg-lime-400,
+html.dark .bg-lime-400 *,
+html.dark .bg-lime-500,
+html.dark .bg-lime-500 * {
+  color: #1a2e05 !important;
 }
 
 html.dark input:not([type="checkbox"]):not([type="radio"]):not(.login-page-light *),
@@ -260,7 +344,13 @@ html.dark textarea:not(.login-page-light *) {
 }
 
 html.dark .hover\:bg-slate-50:not(.login-page-light *):hover,
-html.dark .hover\:bg-slate-100:not(.login-page-light *):hover {
+html.dark .hover\:bg-slate-50\/60:not(.login-page-light *):hover,
+html.dark .hover\:bg-slate-50\/70:not(.login-page-light *):hover,
+html.dark .hover\:bg-slate-50\/80:not(.login-page-light *):hover,
+html.dark .hover\:bg-slate-100:not(.login-page-light *):hover,
+html.dark .hover\:bg-zinc-50:not(.login-page-light *):hover,
+html.dark .hover\:bg-zinc-100:not(.login-page-light *):hover,
+html.dark .hover\:bg-white:not(.login-page-light *):hover {
   background-color: #27272a !important;
 }
 

@@ -5,6 +5,7 @@ import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
 import { RupiahInput } from '../../components/common/RupiahInput';
 import { ProductManagementModal } from '../../components/products/ProductManagementModal';
+import { PopupAlertModal } from '../../components/common/PopupAlertModal';
 
 interface PurchaseReceivePageProps {
   currentUser: User;
@@ -37,15 +38,19 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
 
   const [poNumber, setPoNumber] = useState(`PO-SPL-${Date.now().toString().slice(-6)}`);
   const [invoiceNumber, setInvoiceNumber] = useState(`NOTA-SPL-${Date.now().toString().slice(-6)}`);
-  const [supplierName, setSupplierName] = useState('PT Distributor Sembako Indo');
+  const [supplierName, setSupplierName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CREDIT');
-  const [dueDate, setDueDate] = useState('2026-12-20');
+  const [dueDate, setDueDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().split('T')[0];
+  });
   const [receiptImage, setReceiptImage] = useState<string>('');
   const [goodsImage, setGoodsImage] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<
-    { productId: string; quantity: number; unitCost: number }[]
-  >([{ productId: products[0]?.id || '', quantity: 10, unitCost: products[0]?.cost_price || 30000 }]);
+    { productId: string; productName: string; unit: string; quantity: number; unitCost: number }[]
+  >([{ productId: '', productName: '', unit: 'pcs', quantity: 0, unitCost: 0 }]);
 
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -57,7 +62,8 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
     const prod = products.find((p) => p.id === i.productId);
     return {
       product_id: i.productId,
-      product_name: prod ? prod.name : 'Unknown',
+      product_name: i.productName.trim() || (prod ? prod.name : ''),
+      unit: i.unit.trim() || (prod ? prod.unit : 'pcs'),
       quantity: Number(i.quantity) || 0,
       unit_cost: Number(i.unitCost) || 0,
       subtotal: (Number(i.quantity) || 0) * (Number(i.unitCost) || 0),
@@ -67,7 +73,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
   const totalAmount = calculatedItems.reduce((acc, curr) => acc + curr.subtotal, 0);
 
   const handleAddItem = () => {
-    setItems([...items, { productId: products[0]?.id || '', quantity: 1, unitCost: 10000 }]);
+    setItems([...items, { productId: '', productName: '', unit: 'pcs', quantity: 0, unitCost: 0 }]);
   };
 
   const handleRemoveItem = (index: number) => {
@@ -81,7 +87,24 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
     if (field === 'productId') {
       const selected = products.find((p) => p.id === value);
       if (selected) {
+        updated[index].productName = selected.name;
+        updated[index].unit = selected.unit;
         updated[index].unitCost = selected.cost_price;
+      } else {
+        updated[index].productId = '';
+      }
+    } else if (field === 'productName') {
+      const matched = products.find(
+        (p) => p.name.toLowerCase() === String(value).trim().toLowerCase()
+      );
+      if (matched) {
+        updated[index].productId = matched.id;
+        updated[index].unit = matched.unit;
+        if (!updated[index].unitCost) {
+          updated[index].unitCost = matched.cost_price;
+        }
+      } else {
+        updated[index].productId = '';
       }
     }
     setItems(updated);
@@ -89,6 +112,35 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
 
   const handleSavePurchase = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!poNumber.trim() || !invoiceNumber.trim() || !supplierName.trim()) {
+      setNotification({
+        type: 'error',
+        message: 'Form Belum Lengkap: Nomor PO, Nomor Nota Supplier, dan Nama Supplier wajib diisi.',
+      });
+      return;
+    }
+
+    if (paymentMethod === 'CREDIT' && !dueDate) {
+      setNotification({
+        type: 'error',
+        message: 'Form Belum Lengkap: Tanggal Jatuh Tempo wajib diisi untuk pembayaran KREDIT.',
+      });
+      return;
+    }
+
+    const hasIncompleteItem = items.some(
+      (i) => !i.productName.trim() || Number(i.quantity) <= 0 || Number(i.unitCost) <= 0
+    );
+    if (items.length === 0 || hasIncompleteItem) {
+      setNotification({
+        type: 'error',
+        message:
+          'Form Belum Lengkap: Pastikan setiap baris barang sudah diisi Nama Barang, Qty Masuk (> 0), dan Biaya Satuan (> Rp 0).',
+      });
+      return;
+    }
+
     if (!receiptImage || !goodsImage) {
       setNotification({
         type: 'error',
@@ -100,40 +152,76 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
     if (totalAmount <= 0) {
       setNotification({
         type: 'error',
-        message: 'Total pembelian harus lebih dari Rp 0',
+        message: 'Total pembelian harus lebih dari Rp 0.',
       });
       return;
     }
 
     try {
+      const currentCatalog = mockDatabaseService.getProducts();
+      const resolvedItems = calculatedItems.map((item, idx) => {
+        let resolvedProductId = item.product_id;
+        if (!resolvedProductId) {
+          const existing = currentCatalog.find(
+            (p) => p.name.toLowerCase() === item.product_name.toLowerCase()
+          );
+          if (existing) {
+            resolvedProductId = existing.id;
+          } else {
+            const newProd: Product = {
+              id: `prd-${Date.now()}-${idx}`,
+              sku: `SKU-${Date.now().toString().slice(-5)}-${idx + 1}`,
+              barcode: '',
+              name: item.product_name,
+              category: 'Umum',
+              unit: item.unit || 'pcs',
+              cost_price: item.unit_cost,
+              selling_price: 0,
+              current_stock: 0,
+              min_stock_alert: 5,
+            };
+            mockDatabaseService.saveProduct(newProd);
+            resolvedProductId = newProd.id;
+          }
+        }
+        return {
+          id: `pi-${Date.now()}-${idx}`,
+          product_id: resolvedProductId,
+          product_name: item.product_name,
+          quantity: item.quantity,
+          unit_cost: item.unit_cost,
+          subtotal: item.subtotal,
+        };
+      });
+
       mockDatabaseService.createPurchase({
         transaction_type: 'PURCHASE',
-        invoice_number: invoiceNumber,
-        supplier_name: supplierName,
+        invoice_number: invoiceNumber.trim(),
+        supplier_name: supplierName.trim(),
         payment_method: paymentMethod,
         due_date: paymentMethod === 'CREDIT' ? dueDate : undefined,
         total_amount: totalAmount,
         receipt_image_url: receiptImage,
         goods_image_url: goodsImage,
-        notes: `PO Ref: ${poNumber} | ${notes}`,
-        items: calculatedItems.map((item, idx) => ({
-          id: `pi-${Date.now()}-${idx}`,
-          ...item,
-        })),
+        notes: notes.trim() ? `PO Ref: ${poNumber} | ${notes.trim()}` : `PO Ref: ${poNumber}`,
+        items: resolvedItems,
         created_by: currentUser.id,
         creator_name: currentUser.name,
       });
 
+      setProducts(mockDatabaseService.getProducts());
       setNotification({
         type: 'success',
-        message: `Nota Penerimaan ${invoiceNumber} (PO: ${poNumber}) berhasil disimpan oleh ${currentUser.name}! Stok fisik seketika bertambah di gudang. Transaksi diteruskan ke Akuntan untuk penerbitan Invoice & Posting Jurnal.`,
+        message: `Nota Penerimaan ${invoiceNumber} (PO: ${poNumber}) berhasil disimpan oleh ${currentUser.name}! Stok fisik seketika bertambah di gudang dan transaksi diteruskan ke Akuntan.`,
       });
 
       setPoNumber(`PO-SPL-${Date.now().toString().slice(-6)}`);
       setInvoiceNumber(`NOTA-SPL-${Date.now().toString().slice(-6)}`);
+      setSupplierName('');
       setReceiptImage('');
       setGoodsImage('');
       setNotes('');
+      setItems([{ productId: '', productName: '', unit: 'pcs', quantity: 0, unitCost: 0 }]);
     } catch (err: any) {
       setNotification({ type: 'error', message: err.message || 'Gagal menyimpan penerimaan' });
     }
@@ -151,7 +239,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
 
       setNotification({
         type: 'success',
-        message: `Penyesuaian stok rusak/expired berhasil dicatat! Jurnal Beban Selisih Stok (5-104) telah diposting.`,
+        message: `Penyesuaian stok rusak/expired berhasil dicatat ke Beban Selisih Stok.`,
       });
       setAdjQuantity(1);
     } catch (err: any) {
@@ -174,28 +262,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
         </div>
       </div>
 
-      {notification && (
-        <div
-          className={`p-4 rounded-xl border flex items-start gap-3 shadow-xs ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200'
-              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800/60 text-rose-800 dark:text-rose-200'
-          }`}
-        >
-          {notification.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-          )}
-          <div className="flex-1 text-xs">
-            <p className="font-bold">{notification.type === 'success' ? 'Berhasil' : 'Peringatan Anti-Fraud'}</p>
-            <p className="mt-0.5">{notification.message}</p>
-          </div>
-          <button onClick={() => setNotification(null)} className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer">
-            Tutup
-          </button>
-        </div>
-      )}
+      <PopupAlertModal alert={notification} onClose={() => setNotification(null)} />
 
       {activeTab === 'purchase' ? (
         <div className="space-y-5">
@@ -238,7 +305,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
             );
           })()}
 
-          <form onSubmit={handleSavePurchase} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form onSubmit={handleSavePurchase} noValidate className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Form Details & Items (7 Cols) */}
           <div className="lg:col-span-7 space-y-4">
             <div className="p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 shadow-xs space-y-4">
@@ -283,6 +350,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
                     required
                     value={supplierName}
                     onChange={(e) => setSupplierName(e.target.value)}
+                    placeholder="Contoh: PT Distributor Sembako Indo"
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:border-slate-800"
                   />
                 </div>
@@ -296,9 +364,9 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
                     onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-900"
                   >
-                    <option value="CREDIT">KREDIT (Tempo / Utang Usaha 2-101)</option>
-                    <option value="CASH">KAS TUNAI (Kas Laci 1-101)</option>
-                    <option value="BANK">TRANSFER BANK (Kas di Bank 1-102)</option>
+                    <option value="CREDIT">KREDIT (Tempo / Utang Pemasok)</option>
+                    <option value="CASH">KAS TUNAI</option>
+                    <option value="BANK">TRANSFER BANK BRI</option>
                   </select>
                 </div>
 
@@ -320,7 +388,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
-                  Catatan Penerimaan
+                  Catatan Penerimaan <span className="text-slate-400 font-normal">(Opsional)</span>
                 </label>
                 <input
                   type="text"
@@ -340,7 +408,7 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
                     Daftar Barang Masuk (Line Items)
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Pilih barang dari master katalog atau kelola/buat produk baru jika belum terdaftar
+                    Ketik nama barang baru langsung, atau pilih dari template barang gudang jika sudah ada
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -368,61 +436,101 @@ export const PurchaseReceivePage: React.FC<PurchaseReceivePageProps> = ({
                 {items.map((item, idx) => (
                   <div
                     key={idx}
-                    className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shadow-2xs"
+                    className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 flex flex-col gap-3 shadow-2xs"
                   >
-                    <div className="flex-1 w-full">
-                      <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">Produk</label>
-                      <select
-                        value={item.productId}
-                        onChange={(e) => handleItemChange(idx, 'productId', e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-800 dark:text-zinc-200"
-                      >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (Stok: {p.current_stock})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      {products.length > 0 && (
+                        <div className="sm:col-span-5">
+                          <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">
+                            Template Gudang (Opsional)
+                          </label>
+                          <select
+                            value={item.productId}
+                            onChange={(e) => handleItemChange(idx, 'productId', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-800 dark:text-zinc-200"
+                          >
+                            <option value="">-- Ketik Barang Baru --</option>
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} (Stok: {p.current_stock})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
-                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-3">
-                      <div className="sm:w-24">
-                        <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">Qty Masuk</label>
+                      <div className={products.length > 0 ? 'sm:col-span-5' : 'sm:col-span-9'}>
+                        <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">
+                          Nama Barang <span className="text-rose-500">*</span>
+                        </label>
                         <input
-                          type="number"
-                          min="1"
-                          value={item.quantity}
-                          onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 font-mono text-center font-bold"
+                          type="text"
+                          required
+                          value={item.productName}
+                          onChange={(e) => handleItemChange(idx, 'productName', e.target.value)}
+                          placeholder="Ketik nama barang masuk..."
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100"
                         />
                       </div>
 
-                      <div className="sm:w-36">
-                        <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">Biaya Satuan (Rp)</label>
-                        <RupiahInput
-                          value={item.unitCost}
-                          onChange={(val) => handleItemChange(idx, 'unitCost', val)}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 font-mono text-right"
+                      <div className={products.length > 0 ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                        <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">Satuan</label>
+                        <input
+                          type="text"
+                          value={item.unit}
+                          onChange={(e) => handleItemChange(idx, 'unit', e.target.value)}
+                          placeholder="pcs/kg"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100"
                         />
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-zinc-800">
-                      <div className="sm:w-32 text-left sm:text-right">
-                        <span className="block text-[10px] text-slate-400 font-semibold mb-0.5">Subtotal</span>
-                        <span className="text-xs font-black text-slate-900 dark:text-zinc-100 font-mono">
-                          Rp {((item.quantity || 0) * (item.unitCost || 0)).toLocaleString('id-ID')}
-                        </span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-3">
+                        <div className="sm:w-28">
+                          <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">
+                            Qty Masuk <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={item.quantity || ''}
+                            onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
+                            placeholder="0"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 font-mono text-center font-bold"
+                          />
+                        </div>
+
+                        <div className="sm:w-40">
+                          <label className="block text-[10px] text-slate-400 font-semibold mb-0.5">
+                            Biaya Satuan (Rp) <span className="text-rose-500">*</span>
+                          </label>
+                          <RupiahInput
+                            value={item.unitCost}
+                            onChange={(val) => handleItemChange(idx, 'unitCost', val)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-900 dark:text-zinc-100 font-mono text-right"
+                          />
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(idx)}
-                        disabled={items.length <= 1}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 disabled:opacity-30 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-zinc-800">
+                        <div className="sm:w-36 text-left sm:text-right">
+                          <span className="block text-[10px] text-slate-400 font-semibold mb-0.5">Subtotal</span>
+                          <span className="text-xs font-black text-slate-900 dark:text-zinc-100 font-mono">
+                            Rp {((item.quantity || 0) * (item.unitCost || 0)).toLocaleString('id-ID')}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(idx)}
+                          disabled={items.length <= 1}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 disabled:opacity-30 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}

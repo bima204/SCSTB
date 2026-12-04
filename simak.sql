@@ -260,7 +260,7 @@ CREATE TABLE `users` (
   `id` varchar(36) NOT NULL,
   `name` varchar(100) NOT NULL,
   `email` varchar(100) NOT NULL,
-  `role` enum('admin','cashier','accountant','owner') NOT NULL,
+  `role` enum('admin','distribusi','cashier','accountant','owner') NOT NULL,
   `pin_code` varchar(32) NOT NULL,
   `shift_id` varchar(36) DEFAULT NULL,
   `daily_wage` decimal(15,2) NOT NULL DEFAULT 100000.00,
@@ -276,8 +276,8 @@ CREATE TABLE `users` (
 INSERT INTO `users` (`id`, `name`, `email`, `role`, `pin_code`, `shift_id`, `daily_wage`, `late_penalty_hourly`, `is_active`, `created_at`) VALUES
 ('usr-accountant-1', 'Karina', 'accountant@simak.local', 'accountant', '202511003AK', 'shift-pagi', 150000.00, 30000.00, 1, '2026-11-24 05:25:35'),
 ('usr-admin-1', 'Diki (Admin Gudang)', 'diki@simak.local', 'admin', '202511001AG', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
-('usr-admin-2', 'Sodik (Distribusi)', 'sodik@simak.local', 'admin', '202511002AP', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
-('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '999888', NULL, 0.00, 0.00, 1, '2026-11-24 05:25:35');
+('usr-admin-2', 'Sodik (Distribusi)', 'sodik@simak.local', 'distribusi', '202511002AP', 'shift-pagi', 130000.00, 25000.00, 1, '2026-11-24 05:25:35'),
+('usr-owner-1', 'Denny Yulloh', 'owner@simak.local', 'owner', '12345', NULL, 0.00, 0.00, 1, '2026-11-24 05:25:35');
 
 --
 -- Indexes for dumped tables

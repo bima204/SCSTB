@@ -4,6 +4,7 @@ import { User, PaymentMethod, PurchaseAndExpense } from '../../types/accounting'
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
 import { RupiahInput } from '../../components/common/RupiahInput';
+import { PopupAlertModal } from '../../components/common/PopupAlertModal';
 
 interface QuickExpensePageProps {
   currentUser: User;
@@ -120,28 +121,7 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
         </div>
       </div>
 
-      {notification && (
-        <div
-          className={`p-4 rounded-xl border flex items-start gap-3 shadow-xs ${
-            notification.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200'
-              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800/60 text-rose-800 dark:text-rose-200'
-          }`}
-        >
-          {notification.type === 'success' ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-          )}
-          <div className="flex-1 text-xs">
-            <p className="font-bold">{notification.type === 'success' ? 'Berhasil' : 'Peringatan'}</p>
-            <p className="mt-0.5">{notification.message}</p>
-          </div>
-          <button onClick={() => setNotification(null)} className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer">
-            Tutup
-          </button>
-        </div>
-      )}
+      <PopupAlertModal alert={notification} onClose={() => setNotification(null)} />
 
       {activeTab === 'form' ? (
         <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-5">

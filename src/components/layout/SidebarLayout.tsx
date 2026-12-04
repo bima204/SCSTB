@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { useTheme } from '../../context/ThemeContext';
-import { AppSidebar, ActivePage } from './AppSidebar';
+import { AppSidebar, ActivePage, isDistributorUser } from './AppSidebar';
 import { SettingsModal } from '../settings/SettingsModal';
 
 export { type ActivePage } from './AppSidebar';
@@ -61,6 +61,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
   // Determine home dashboard page according to role
   const getHomeDashboard = (role: UserRole): ActivePage => {
+    if (role === 'distribusi' || isDistributorUser(currentUser)) return 'delivery-order-list';
     if (role === 'admin' || role === 'cashier') return 'admin-dashboard';
     if (role === 'accountant') return 'accountant-dashboard';
     return 'executive-dashboard';
@@ -73,7 +74,8 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
     activePage === 'executive-dashboard' ||
     activePage === 'admin-dashboard' ||
     activePage === 'cashier-dashboard' ||
-    activePage === 'accountant-dashboard';
+    activePage === 'accountant-dashboard' ||
+    activePage === 'salary-settings';
 
   const isDocActive =
     activePage === 'invoices-delivery' ||
@@ -82,8 +84,10 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
   const isFinanceActive =
     activePage === 'financial-reports' ||
-    activePage === 'report-pl' ||
+    activePage === 'report-gj' ||
     activePage === 'report-gl' ||
+    activePage === 'report-pl' ||
+    activePage === 'report-bs' ||
     activePage === 'report-cf' ||
     activePage === 'report-sc' ||
     activePage === 'payroll-management' ||
@@ -209,10 +213,18 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
               </span>
             </button>
 
-            {/* Tab 2: Dokumen (Faktur & SJ) */}
+            {/* Tab 2: Dokumen (Surat Jalan untuk Admin/Distribusi, Faktur untuk Akuntan) */}
             <button
               type="button"
-              onClick={() => onNavigate('invoices-delivery')}
+              onClick={() => {
+                if (currentUser.role === 'admin' || currentUser.role === 'cashier' || currentUser.role === 'distribusi') {
+                  onNavigate('delivery-order-list');
+                } else if (currentUser.role === 'accountant') {
+                  onNavigate('invoice-list');
+                } else {
+                  onNavigate('invoices-delivery');
+                }
+              }}
               className="flex flex-col items-center justify-center py-1 px-2 cursor-pointer transition-all"
             >
               <div
@@ -227,18 +239,24 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
                   isDocActive ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
                 }`}
               >
-                Faktur &amp; SJ
+                {currentUser.role === 'admin' || currentUser.role === 'cashier' || currentUser.role === 'distribusi'
+                  ? 'Surat Jalan'
+                  : currentUser.role === 'accountant'
+                    ? 'Faktur'
+                    : 'Faktur & SJ'}
               </span>
             </button>
 
-            {/* Tab 3: Raised Center Button (Aksi Utama / POS / Monitoring) */}
+            {/* Tab 3: Raised Center Button (Aksi Utama sesuai Role) */}
             <button
               type="button"
               onClick={() => {
-                if (currentUser.role === 'cashier') {
-                  onNavigate('pos-terminal');
-                } else if (currentUser.role === 'admin') {
+                if (isDistributorUser(currentUser)) {
+                  onNavigate('delivery-order-list');
+                } else if (currentUser.role === 'admin' || currentUser.role === 'cashier') {
                   onNavigate('purchase-receive');
+                } else if (currentUser.role === 'accountant') {
+                  onNavigate('verification-queue');
                 } else {
                   onNavigate('financial-reports');
                 }
@@ -249,11 +267,15 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
               <Store className="w-5 h-5 text-lime-400" />
             </button>
 
-            {/* Tab 4: Keuangan / Operasional */}
+            {/* Tab 4: Stok / Kas Keluar / Keuangan */}
             <button
               type="button"
               onClick={() => {
-                if (currentUser.role === 'cashier' || currentUser.role === 'admin') {
+                if (isDistributorUser(currentUser)) {
+                  onNavigate('attendance-kiosk');
+                } else if (currentUser.role === 'admin' || currentUser.role === 'cashier') {
+                  onNavigate('products-management');
+                } else if (currentUser.role === 'accountant') {
                   onNavigate('quick-expense');
                 } else {
                   onNavigate('financial-reports');

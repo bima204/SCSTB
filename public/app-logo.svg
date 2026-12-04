@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e3a8a" />
+    </linearGradient>
+    <linearGradient id="limeGrad" x1="20" y1="20" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a3e635" />
+      <stop offset="100%" stop-color="#22c55e" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Square App Icon -->
+  <rect x="4" y="4" width="112" height="112" rx="28" fill="url(#bgGrad)" />
+  <rect x="4" y="4" width="112" height="112" rx="28" stroke="#334155" stroke-opacity="0.4" stroke-width="2" />
+
+  <!-- Subtle Geometric Accent Ring -->
+  <circle cx="60" cy="54" r="34" stroke="url(#limeGrad)" stroke-width="3.5" stroke-opacity="0.25" />
+
+  <!-- Modern Stylized SCS Mark -->
+  <path
+    d="M35 42C35 35.5 40.5 31 48 31H73C76.5 31 79 33.5 79 37C79 40.5 76.5 43 73 43H48.5C46 43 44.5 44.2 44.5 46C44.5 47.8 46 49 48.5 49H68C77 49 83 54 83 62C83 70 76.5 75.5 67 75.5H42C38.5 75.5 36 73 36 69.5C36 66 38.5 63.5 42 63.5H66.5C69.5 63.5 71.5 62.2 71.5 60.2C71.5 58.2 69.5 57 66.5 57H47C39.5 57 35 51.5 35 42Z"
+    fill="url(#limeGrad)"
+  />
+
+  <!-- Crisp Subtitle Bar -->
+  <text
+    x="60"
+    y="96"
+    text-anchor="middle"
+    fill="#f8fafc"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    font-size="14"
+    font-weight="800"
+    letter-spacing="3.5"
+  >
+    SCS
+  </text>
+</svg>

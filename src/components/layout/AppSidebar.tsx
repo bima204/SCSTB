@@ -18,6 +18,7 @@ import {
   FileText,
   PanelLeftClose,
   PanelLeft,
+  BadgeDollarSign,
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
@@ -38,12 +39,15 @@ export type ActivePage =
   | 'attendance-kiosk'
   | 'verification-queue'
   | 'financial-reports'
-  | 'report-pl'
+  | 'report-gj'
   | 'report-gl'
+  | 'report-pl'
+  | 'report-bs'
   | 'report-cf'
   | 'report-sc'
   | 'payroll-management'
-  | 'debts-settlement';
+  | 'debts-settlement'
+  | 'salary-settings';
 
 export interface SubNavItemConfig {
   id: ActivePage;
@@ -55,11 +59,14 @@ export interface NavItemConfig {
   label: string;
   icon: React.ElementType;
   roles: UserRole[];
+  section?: string;
   children?: SubNavItemConfig[];
 }
 
 export const isDistributorUser = (user?: User | null): boolean => {
-  if (!user || user.role !== 'admin') return false;
+  if (!user) return false;
+  if (user.role === 'distribusi') return true;
+  if (user.role !== 'admin') return false;
   return (
     user.id === 'usr-admin-2' ||
     /sodik|distribusi/i.test(user.name) ||
@@ -69,10 +76,12 @@ export const isDistributorUser = (user?: User | null): boolean => {
 
 export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemConfig[] => {
   const financialReportsChildren: SubNavItemConfig[] = [
-    { id: 'report-pl', label: 'Laba Rugi (Profit & Loss)' },
-    { id: 'report-gl', label: 'Buku Besar (General Ledger)' },
-    { id: 'report-cf', label: 'Arus Kas (Cash Flow)' },
-    { id: 'report-sc', label: 'Kartu Stok (Stock Card)' },
+    { id: 'report-gj', label: 'Jurnal Umum' },
+    { id: 'report-gl', label: 'Buku Besar' },
+    { id: 'report-pl', label: 'Laba Rugi' },
+    { id: 'report-bs', label: 'Neraca' },
+    { id: 'report-cf', label: 'Arus Kas' },
+    { id: 'report-sc', label: 'Kartu Stok' },
   ];
 
   const payrollChildren: SubNavItemConfig[] = [
@@ -91,13 +100,28 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
   ];
 
   switch (role) {
+    case 'distribusi':
+      return [
+        {
+          id: 'delivery-order-list',
+          label: 'Surat Jalan Pengiriman (SJ)',
+          icon: FileText,
+          roles: ['distribusi'],
+        },
+        {
+          id: 'attendance-kiosk',
+          label: 'Presensi Kehadiran',
+          icon: Clock,
+          roles: ['distribusi'],
+        },
+      ];
     case 'admin':
     case 'cashier':
       if (isDistributorUser(user)) {
         return [
           {
             id: 'delivery-order-list',
-            label: 'Foto Sampai & Retur',
+            label: 'Surat Jalan Pengiriman (SJ)',
             icon: FileText,
             roles: ['admin', 'cashier'],
           },
@@ -112,7 +136,7 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
       return [
         {
           id: 'admin-dashboard',
-          label: 'Dashboard Gudang & Kas',
+          label: 'Dashboard Gudang',
           icon: LayoutDashboard,
           roles: ['admin', 'cashier'],
         },
@@ -136,16 +160,9 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
           children: purchaseChildren,
         },
         {
-          id: 'invoices-delivery',
-          label: 'Faktur & Surat Jalan',
+          id: 'delivery-order-list',
+          label: 'Surat Jalan (SJ)',
           icon: FileText,
-          roles: ['admin', 'cashier'],
-          children: invoiceChildren,
-        },
-        {
-          id: 'quick-expense',
-          label: 'Kas Keluar Cepat',
-          icon: Receipt,
           roles: ['admin', 'cashier'],
         },
         {
@@ -165,8 +182,26 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
           roles: ['accountant'],
         },
         {
+          id: 'products-management',
+          label: 'Harga Jual & Barang',
+          icon: Store,
+          roles: ['accountant'],
+        },
+        {
+          id: 'invoice-list',
+          label: 'Faktur & Invoice',
+          icon: FileText,
+          roles: ['accountant'],
+        },
+        {
+          id: 'quick-expense',
+          label: 'Kas Keluar Cepat',
+          icon: Receipt,
+          roles: ['accountant'],
+        },
+        {
           id: 'verification-queue',
-          label: 'Antrean Verifikasi',
+          label: 'Antrean Verifikasi & Foto',
           icon: CheckSquare,
           roles: ['accountant'],
         },
@@ -200,12 +235,21 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
           label: 'Executive Dashboard',
           icon: BarChart3,
           roles: ['owner'],
+          section: 'Fitur Khusus Owner',
+        },
+        {
+          id: 'salary-settings',
+          label: 'Penetapan Gaji',
+          icon: BadgeDollarSign,
+          roles: ['owner'],
+          section: 'Fitur Khusus Owner',
         },
         {
           id: 'invoices-delivery',
           label: 'Faktur & Surat Jalan',
           icon: FileText,
           roles: ['owner'],
+          section: 'Fitur Akuntan & Keuangan',
           children: invoiceChildren,
         },
         {
@@ -213,6 +257,7 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
           label: 'Laporan Keuangan & GL',
           icon: FileSpreadsheet,
           roles: ['owner'],
+          section: 'Fitur Akuntan & Keuangan',
           children: financialReportsChildren,
         },
         {
@@ -220,44 +265,51 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
           label: 'Antrean Verifikasi',
           icon: CheckSquare,
           roles: ['owner'],
+          section: 'Fitur Akuntan & Keuangan',
         },
         {
           id: 'payroll-management',
           label: 'Hutang & Penggajian',
           icon: Wallet,
           roles: ['owner'],
+          section: 'Fitur Akuntan & Keuangan',
           children: payrollChildren,
-        },
-        {
-          id: 'products-management',
-          label: 'Master Data Barang',
-          icon: Store,
-          roles: ['owner'],
-        },
-        {
-          id: 'pos-terminal',
-          label: 'POS Kasir (Monitoring)',
-          icon: Store,
-          roles: ['owner'],
-        },
-        {
-          id: 'purchase-receive',
-          label: 'Penerimaan Stok (Monitoring)',
-          icon: ShoppingBag,
-          roles: ['owner'],
-          children: purchaseChildren,
         },
         {
           id: 'quick-expense',
           label: 'Kas Keluar (Monitoring)',
           icon: Receipt,
           roles: ['owner'],
+          section: 'Fitur Akuntan & Keuangan',
+        },
+        {
+          id: 'products-management',
+          label: 'Master Data Barang',
+          icon: Store,
+          roles: ['owner'],
+          section: 'Fitur Umum & Operasional',
+        },
+        {
+          id: 'pos-terminal',
+          label: 'POS Kasir (Monitoring)',
+          icon: Store,
+          roles: ['owner'],
+          section: 'Fitur Umum & Operasional',
+        },
+        {
+          id: 'purchase-receive',
+          label: 'Penerimaan Stok (Monitoring)',
+          icon: ShoppingBag,
+          roles: ['owner'],
+          section: 'Fitur Umum & Operasional',
+          children: purchaseChildren,
         },
         {
           id: 'attendance-kiosk',
           label: 'Presensi Kehadiran Karyawan',
           icon: Clock,
           roles: ['owner'],
+          section: 'Fitur Umum & Operasional',
         },
       ];
   }
@@ -349,13 +401,18 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {/* Top Brand Header */}
           <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 dark:border-zinc-800 shrink-0">
             <div className="flex items-center gap-3 overflow-hidden">
-              <div
+              <button
+                type="button"
                 onClick={onToggleCollapse}
-                className="w-11 h-11 rounded-2xl bg-lime-400 text-lime-950 font-black flex items-center justify-center text-sm shadow-xs shrink-0 cursor-pointer hover:bg-lime-500 transition-colors"
+                className="w-11 h-11 rounded-2xl overflow-hidden shadow-xs shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
                 title="Klik untuk Lebarkan / Ciutkan Sidebar (Ctrl + B)"
               >
-                SCS
-              </div>
+                <img
+                  src="/app-logo.svg"
+                  alt="Logo SCS Banjarnegara"
+                  className="w-full h-full object-cover"
+                />
+              </button>
               {!collapsed && (
                 <div className="min-w-0 transition-opacity duration-200">
                   <div className="font-bold text-sm tracking-tight text-slate-900 dark:text-zinc-100 truncate">
@@ -371,16 +428,35 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
           {/* Navigation Items */}
           <div className="w-full flex-1 overflow-y-auto min-h-0 space-y-1.5 py-1 pr-0.5 custom-scrollbar">
-            {visibleNavs.map((item) => {
+            {visibleNavs.map((item, idx) => {
               const Icon = item.icon;
               const hasChildren = item.children && item.children.length > 0;
               const isChildActive =
                 hasChildren && item.children?.some((child) => child.id === activePage);
               const isActive = activePage === item.id || isChildActive;
               const isExpanded = Boolean(expandedNavs[item.id]);
+              const showSectionHeader =
+                Boolean(item.section) &&
+                (idx === 0 || visibleNavs[idx - 1].section !== item.section);
 
               return (
                 <div key={item.id} className="w-full">
+                  {showSectionHeader &&
+                    (!collapsed ? (
+                      <div
+                        className={`px-3 pb-1 flex items-center gap-2 ${
+                          idx === 0 ? 'pt-0.5' : 'pt-3 mt-1.5 border-t border-slate-100 dark:border-zinc-800'
+                        }`}
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500 truncate">
+                          {item.section}
+                        </span>
+                      </div>
+                    ) : (
+                      idx > 0 && (
+                        <div className="my-2 mx-2 border-t border-slate-200 dark:border-zinc-800" />
+                      )
+                    ))}
                   <button
                     type="button"
                     onClick={() => handleItemClick(item)}

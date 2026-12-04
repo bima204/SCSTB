@@ -12,9 +12,12 @@ import {
   Building2,
   CreditCard,
   Layers,
+  Eye,
+  X,
 } from 'lucide-react';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RupiahInput } from '../../components/common/RupiahInput';
+import { PopupAlertModal, PopupAlertState } from '../../components/common/PopupAlertModal';
 
 export const ExecutiveDashboardPage: React.FC = () => {
   const [profitFilter, setProfitFilter] = useState<'APPROVED_ONLY' | 'INCLUDE_PENDING'>('APPROVED_ONLY');
@@ -33,6 +36,14 @@ export const ExecutiveDashboardPage: React.FC = () => {
   const [editDeductions, setEditDeductions] = useState<number>(0);
   const [editOwnerNote, setEditOwnerNote] = useState<string>('');
   const [payrollFeedback, setPayrollFeedback] = useState<string | null>(null);
+  const [disbursementDay, setDisbursementDay] = useState<number>(() =>
+    mockDatabaseService.getPayrollDisbursementDay()
+  );
+  const [popupAlert, setPopupAlert] = useState<PopupAlertState | null>(null);
+  const [detailUser, setDetailUser] = useState<{
+    name: string;
+    rows: typeof attendances;
+  } | null>(null);
 
   // Filter journals for calculation
   const targetJournals = journals.filter((j) => {
@@ -351,11 +362,42 @@ export const ExecutiveDashboardPage: React.FC = () => {
               Pantau kalkulasi gaji kotor, potongan keterlambatan absensi, serta edit, setujui, atau kembalikan slip gaji ke Akuntan.
             </p>
           </div>
-          {payrollFeedback && (
-            <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
-              {payrollFeedback}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <Calendar className="w-3.5 h-3.5 text-lime-600" />
+              <span className="font-semibold text-slate-700">Tanggal Cair Gaji:</span>
+              <select
+                value={disbursementDay}
+                onChange={(e) => setDisbursementDay(Number(e.target.value))}
+                className="px-2 py-1 rounded-lg bg-white border border-slate-200 font-bold text-slate-900"
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>
+                    Tgl {d}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  mockDatabaseService.setPayrollDisbursementDay(disbursementDay);
+                  setPopupAlert({
+                    type: 'success',
+                    title: 'Tanggal Cair Gaji Disimpan!',
+                    message: `Jadwal pencairan gaji bulanan ditetapkan setiap tanggal ${disbursementDay}. Akuntan dapat melihat jadwal ini pada menu Penggajian.`,
+                  });
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] cursor-pointer"
+              >
+                Simpan
+              </button>
+            </div>
+            {payrollFeedback && (
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                {payrollFeedback}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Live Kalkulasi Gaji & Potongan Absen per Karyawan */}
@@ -383,7 +425,24 @@ export const ExecutiveDashboardPage: React.FC = () => {
                 return (
                   <tr key={u.id} className="hover:bg-slate-50/70">
                     <td className="p-3">
-                      <div className="font-bold text-slate-900">{u.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900">{u.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDetailUser({
+                              name: u.name,
+                              rows: attendances
+                                .filter((a) => a.user_id === u.id)
+                                .sort((a, b) => b.date.localeCompare(a.date)),
+                            })
+                          }
+                          className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Detail</span>
+                        </button>
+                      </div>
                       <div className="text-[10px] text-slate-400 uppercase">{u.role} &bull; Denda Rp {(u.late_penalty_hourly || 0).toLocaleString('id-ID')}/jam</div>
                     </td>
                     <td className="p-3 text-right font-mono tabular-nums text-slate-700">
@@ -553,52 +612,68 @@ export const ExecutiveDashboardPage: React.FC = () => {
                         )}
 
                         <div className="flex flex-wrap gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingSlipId(slip.id);
-                              setEditBaseWages(slip.base_wages);
-                              setEditDeductions(slip.deductions);
-                              setEditOwnerNote(slip.owner_note || '');
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold cursor-pointer"
-                          >
-                            Edit Gaji / Potongan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
-                                base_wages: slip.base_wages,
-                                deductions: slip.deductions,
-                                approval_status: 'APPROVED_OWNER',
-                                owner_note: slip.owner_note,
-                                ownerName: ownerUser?.name || 'Owner',
-                              });
-                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
-                              setPayrollFeedback(`Slip gaji ${slip.user_name} disetujui.`);
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
-                                base_wages: slip.base_wages,
-                                deductions: slip.deductions,
-                                approval_status: 'RETURNED_TO_ACCOUNTANT',
-                                owner_note: slip.owner_note || 'Dikembalikan oleh Owner untuk ditinjau Akuntan',
-                                ownerName: ownerUser?.name || 'Owner',
-                              });
-                              setPayrollSlips(mockDatabaseService.getPayrollSlips());
-                              setPayrollFeedback(`Slip gaji ${slip.user_name} dikembalikan ke Akuntan.`);
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
-                          >
-                            Kembalikan ke Akuntan
-                          </button>
+                          {slip.approval_status === 'APPROVED_OWNER' ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="px-3 py-1.5 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-800 font-bold inline-flex items-center gap-1 cursor-default"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Approved</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSlipId(slip.id);
+                                  setEditBaseWages(slip.base_wages);
+                                  setEditDeductions(slip.deductions);
+                                  setEditOwnerNote(slip.owner_note || '');
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                Edit Gaji / Potongan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                    base_wages: slip.base_wages,
+                                    deductions: slip.deductions,
+                                    approval_status: 'APPROVED_OWNER',
+                                    owner_note: slip.owner_note,
+                                    ownerName: ownerUser?.name || 'Owner',
+                                  });
+                                  setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                                  setPayrollFeedback(`Slip gaji ${slip.user_name} disetujui.`);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              {slip.approval_status !== 'RETURNED_TO_ACCOUNTANT' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    mockDatabaseService.updatePayrollSlipByOwner(slip.id, {
+                                      base_wages: slip.base_wages,
+                                      deductions: slip.deductions,
+                                      approval_status: 'RETURNED_TO_ACCOUNTANT',
+                                      owner_note:
+                                        slip.owner_note || 'Dikembalikan oleh Owner untuk ditinjau Akuntan',
+                                      ownerName: ownerUser?.name || 'Owner',
+                                    });
+                                    setPayrollSlips(mockDatabaseService.getPayrollSlips());
+                                    setPayrollFeedback(`Slip gaji ${slip.user_name} dikembalikan ke Akuntan.`);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                                >
+                                  Kembalikan ke Akuntan
+                                </button>
+                              )}
+                            </>
+                          )}
                         </div>
                       </>
                     )}
@@ -655,6 +730,88 @@ export const ExecutiveDashboardPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Modal Detail Absensi Harian Karyawan (Owner) */}
+      {detailUser && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDetailUser(null)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Detail Absensi Harian &bull; {detailUser.name}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Total {detailUser.rows.length} catatan kehadiran
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailUser(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-slate-50 text-slate-600 text-[11px] border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th className="p-2.5">Tanggal</th>
+                    <th className="p-2.5">Clock-In</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5">Terlambat</th>
+                    <th className="p-2.5 text-right">Upah Bersih</th>
+                    <th className="p-2.5 text-center">Status Gaji</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {detailUser.rows.map((a) => (
+                    <tr key={a.id} className="hover:bg-slate-50/70">
+                      <td className="p-2.5 text-slate-600">{a.date}</td>
+                      <td className="p-2.5 text-slate-800">{a.clock_in_time}</td>
+                      <td className="p-2.5">
+                        <span
+                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
+                            a.status === 'PRESENT'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-rose-100 text-rose-800 border border-rose-300'
+                          }`}
+                        >
+                          {a.status}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-slate-500 font-sans">
+                        {a.late_minutes > 0 ? `${a.late_minutes} Menit` : '-'}
+                      </td>
+                      <td className="p-2.5 text-right font-bold text-slate-900">
+                        Rp {a.calculated_wage.toLocaleString('id-ID')}
+                      </td>
+                      <td className="p-2.5 text-center">
+                        <span
+                          className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase ${
+                            a.is_paid
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-amber-100 text-amber-800 border border-amber-300'
+                          }`}
+                        >
+                          {a.is_paid ? 'LUNAS' : 'BELUM CAIR'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <PopupAlertModal alert={popupAlert} onClose={() => setPopupAlert(null)} />
     </div>
   );
 };

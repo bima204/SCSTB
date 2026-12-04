@@ -19,12 +19,14 @@ import {
   AlertTriangle,
   RotateCcw,
   Camera,
+  Trash2,
 } from 'lucide-react';
 import { User, Sale, DeliveryOrder, DeliveryComplaint, KitchenOrder } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { DocumentPrintModal } from '../../components/documents/DocumentPrintModal';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
 import { RupiahInput } from '../../components/common/RupiahInput';
+import { PopupAlertModal, PopupAlertState } from '../../components/common/PopupAlertModal';
 import { isDistributorUser } from '../../components/layout/AppSidebar';
 
 interface InvoicesAndDeliveryPageProps {
@@ -37,9 +39,30 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   initialTab = 'invoices',
 }) => {
   const isDistributor = isDistributorUser(currentUser);
+  const canAccessInvoices = currentUser.role === 'accountant' || currentUser.role === 'owner';
+  const canAccessDeliveries = currentUser.role === 'admin' || currentUser.role === 'cashier' || currentUser.role === 'owner';
+  const canAccessKitchenOrders = !isDistributor;
   const [activeTab, setActiveTab] = useState<'invoices' | 'deliveries' | 'kitchen-orders'>(
-    isDistributor ? 'deliveries' : initialTab
+    !canAccessInvoices
+      ? initialTab === 'kitchen-orders' && canAccessKitchenOrders
+        ? 'kitchen-orders'
+        : 'deliveries'
+      : !canAccessDeliveries
+        ? initialTab === 'kitchen-orders'
+          ? 'kitchen-orders'
+          : 'invoices'
+        : initialTab
   );
+
+  React.useEffect(() => {
+    if (!canAccessInvoices) {
+      setActiveTab(initialTab === 'kitchen-orders' && canAccessKitchenOrders ? 'kitchen-orders' : 'deliveries');
+    } else if (!canAccessDeliveries) {
+      setActiveTab(initialTab === 'kitchen-orders' ? 'kitchen-orders' : 'invoices');
+    } else if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, canAccessInvoices, canAccessDeliveries, canAccessKitchenOrders]);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -51,6 +74,16 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
     mockDatabaseService.getKitchenOrders()
   );
   const products = mockDatabaseService.getProducts();
+
+  React.useEffect(() => {
+    mockDatabaseService.syncWithDatabase().then((ok) => {
+      if (ok) {
+        setSales(mockDatabaseService.getSales());
+        setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+        setKitchenOrders(mockDatabaseService.getKitchenOrders());
+      }
+    });
+  }, [activeTab]);
 
   // Print modal state
   const [selectedPrintType, setSelectedPrintType] = useState<'INVOICE' | 'DELIVERY_ORDER' | null>(null);
@@ -95,6 +128,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   const [revisionVehicleNumber, setRevisionVehicleNumber] = useState('');
   const [revisionDeliveryDate, setRevisionDeliveryDate] = useState('');
   const [revisionNotes, setRevisionNotes] = useState('');
+  const [revisionReturnNotes, setRevisionReturnNotes] = useState('');
   const [revisionItems, setRevisionItems] = useState<Array<{
     product_id: string;
     product_name: string;
@@ -140,6 +174,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
 
   // Kitchen Weekly Order (Pesanan Dapur MBG) Modal state
   const [isKitchenOrderModalOpen, setIsKitchenOrderModalOpen] = useState(false);
+  const [editingKitchenOrderId, setEditingKitchenOrderId] = useState<string | null>(null);
   const [koKitchenName, setKoKitchenName] = useState('Dapur MBG Banjarnegara 01');
   const [koKitchenPhone, setKoKitchenPhone] = useState('0812-3456-7890');
   const [koKitchenAddress, setKoKitchenAddress] = useState('Jl. Raya Banjarnegara');
@@ -154,12 +189,21 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
     },
   ]);
 
+  // Reject Kitchen Order / Invoice Modal state (Akuntan -> Admin)
+  const [rejectingKitchenOrder, setRejectingKitchenOrder] = useState<KitchenOrder | null>(null);
+  const [rejectReasonText, setRejectReasonText] = useState('');
+  const [popupAlert, setPopupAlert] = useState<PopupAlertState | null>(null);
+
+  const isSalePaid = (s: Sale) =>
+    s.payment_status === 'PAID' ||
+    (s.payment_status !== 'UNPAID' && s.paid_amount >= s.grand_total && s.payment_method !== 'CREDIT');
+
   const filteredSales = sales.filter((s) => {
     const matchesQuery =
       s.receipt_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (s.customer_name && s.customer_name.toLowerCase().includes(searchQuery.toLowerCase()));
 
-    const isPaid = s.payment_status === 'PAID' || (s.paid_amount >= s.grand_total && s.payment_method !== 'CREDIT');
+    const isPaid = isSalePaid(s);
     if (invoiceStatusFilter === 'PAID') return matchesQuery && isPaid;
     if (invoiceStatusFilter === 'UNPAID') return matchesQuery && !isPaid;
     return matchesQuery;
@@ -176,7 +220,11 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   const handleOpenPrintInvoice = (sale: Sale) => {
     // Kuncian Invoice: Cek apakah invoice terkunci karena nota belum masuk
     if (sale.is_invoice_locked) {
-      alert('KUNCIAN INVOICE: Faktur Penjualan ini terkunci dan tidak dapat diterbitkan/dicetak karena Nota fisik/pembelian supplier belum diproses ke dalam sistem.');
+      setPopupAlert({
+        type: 'error',
+        title: 'Invoice Terkunci',
+        message: 'Faktur Penjualan ini terkunci dan tidak dapat diterbitkan/dicetak karena Nota fisik/pembelian supplier belum diproses ke dalam sistem.',
+      });
       return;
     }
     setActiveSaleForPrint(sale);
@@ -189,31 +237,55 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   };
 
   const handleToggleMarkPaid = (sale: Sale) => {
-    const currentIsPaid = sale.payment_status === 'PAID';
+    const currentIsPaid = isSalePaid(sale);
     const nextStatus = currentIsPaid ? 'UNPAID' : 'PAID';
-    mockDatabaseService.updateSalePaymentStatus(sale.id, nextStatus);
+    if (nextStatus === 'PAID') {
+      mockDatabaseService.settleCustomerReceivable(sale.id, 'BANK', currentUser);
+    } else {
+      mockDatabaseService.updateSalePaymentStatus(sale.id, 'UNPAID');
+    }
     setSales(mockDatabaseService.getSales());
+
+    if (nextStatus === 'PAID') {
+      const linkedKo = kitchenOrders.find((ko) => ko.linked_invoice_number === sale.receipt_number);
+      if (linkedKo && !linkedKo.linked_do_number) {
+        const autoDO = mockDatabaseService.createDeliveryOrder({
+          saleId: sale.id,
+          saleReceiptNumber: sale.receipt_number,
+          customerName: linkedKo.kitchen_name,
+          customerPhone: linkedKo.kitchen_phone,
+          shippingAddress: linkedKo.kitchen_address,
+          driverName: 'Sodik (Distribusi)',
+          vehicleNumber: 'R-8921-DA',
+          deliveryDate: linkedKo.delivery_target_date,
+          notes: `Otomatis terbit setelah Invoice ${sale.receipt_number} disetujui Akuntan (${linkedKo.order_number})`,
+          items: linkedKo.items.map((it) => ({
+            product_id: it.product_id,
+            product_name: it.product_name,
+            quantity: it.quantity,
+            unit: it.unit,
+          })),
+        });
+        mockDatabaseService.updateKitchenOrder(linkedKo.id, {
+          linked_do_number: autoDO.do_number,
+        });
+        setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+        setKitchenOrders(mockDatabaseService.getKitchenOrders());
+        setPopupAlert({
+          type: 'success',
+          title: 'Invoice Lunas & Surat Jalan Terbit!',
+          message: `Invoice ${sale.receipt_number} ditandai LUNAS dan Surat Jalan ${autoDO.do_number} otomatis diterbitkan di Admin.`,
+        });
+      }
+    }
   };
 
   const handleToggleInvoiceLock = (saleId: string) => {
-    const updated = sales.map((s) => {
-      if (s.id === saleId) {
-        const nextState = !s.is_invoice_locked;
-        return {
-          ...s,
-          is_invoice_locked: nextState,
-          receipt_note_entered: !nextState,
-        };
-      }
-      return s;
-    });
-    setSales(updated);
-    // save in localStorage
-    try {
-      localStorage.setItem('SIMAK_ENTERPRISE_DB_SALES', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+    const target = sales.find((s) => s.id === saleId);
+    if (!target) return;
+    const nextState = !target.is_invoice_locked;
+    mockDatabaseService.updateSaleLock(saleId, nextState);
+    setSales(mockDatabaseService.getSales());
   };
 
   // 1. Create DO from existing Sale
@@ -243,14 +315,22 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
 
     setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
     setIsCreateDOModalOpen(false);
-    handleOpenPrintDO(newDO);
+    setPopupAlert({
+      type: 'success',
+      title: 'Surat Jalan Berhasil Dibuat!',
+      message: `Surat Jalan ${newDO.do_number} berhasil dibuat. Klik tombol Cetak SJ jika ingin melihat atau mencetak dokumen.`,
+    });
   };
 
   // 2. Create Standalone Early DO (Dibuat Lebih Awal Tanpa Menunggu Stok/Nota)
   const handleCreateStandaloneDO = (e: React.FormEvent) => {
     e.preventDefault();
     if (!standaloneCustomerName.trim()) {
-      alert('Nama pelanggan / penerima wajib diisi');
+      setPopupAlert({
+        type: 'error',
+        title: 'Form Belum Lengkap',
+        message: 'Nama pelanggan / penerima wajib diisi.',
+      });
       return;
     }
 
@@ -274,7 +354,11 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
 
     setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
     setIsStandaloneDOModalOpen(false);
-    handleOpenPrintDO(newDO);
+    setPopupAlert({
+      type: 'success',
+      title: 'Surat Jalan Berhasil Dibuat!',
+      message: `Surat Jalan ${newDO.do_number} berhasil disimpan. Klik tombol Cetak SJ jika ingin melihat atau mencetak dokumen.`,
+    });
   };
 
   // 3. DO Revision Logic (Cari otomatis dari Kode / No SJ)
@@ -299,6 +383,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
       setRevisionVehicleNumber(found.vehicle_number || '');
       setRevisionDeliveryDate(found.delivery_date);
       setRevisionNotes(found.notes || '');
+      setRevisionReturnNotes(found.return_notes || '');
       setRevisionItems([...found.items]);
     } else {
       setSelectedDOForRevision(null);
@@ -315,6 +400,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
     setRevisionVehicleNumber(d.vehicle_number || '');
     setRevisionDeliveryDate(d.delivery_date);
     setRevisionNotes(d.notes || '');
+    setRevisionReturnNotes(d.return_notes || '');
     setRevisionItems([...d.items]);
     setRevisionSuccessMessage(null);
     setIsRevisionModalOpen(true);
@@ -332,13 +418,39 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
       vehicleNumber: revisionVehicleNumber,
       deliveryDate: revisionDeliveryDate,
       notes: revisionNotes,
+      returnNotes: revisionReturnNotes,
       items: revisionItems,
     });
 
     if (updated) {
+      const trimmedReturn = revisionReturnNotes.trim();
+      if (trimmedReturn && trimmedReturn !== (selectedDOForRevision.return_notes || '').trim()) {
+        mockDatabaseService.addDeliveryComplaint(updated.do_number, {
+          issue_type: 'MINTA_GANTI',
+          item_name:
+            updated.items.map((it) => `${it.product_name} (${it.quantity} ${it.unit})`).join(', ') ||
+            'Barang Pengiriman',
+          qty_affected: 1,
+          description: `[Revisi/Returan Admin] ${trimmedReturn}`,
+          reported_by: currentUser.name,
+        });
+      }
       setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
-      setRevisionSuccessMessage(`Surat Jalan ${updated.do_number} berhasil direvisi (Revisi ke-${updated.revision_count || 1}). Data otomatis diperbarui.`);
-      setSelectedDOForRevision(updated);
+      setIsRevisionModalOpen(false);
+      setSelectedDOForRevision(null);
+      setPopupAlert({
+        type: 'success',
+        title: 'Revisi Surat Jalan Berhasil!',
+        message: trimmedReturn
+          ? `Surat Jalan ${updated.do_number} berhasil direvisi (Revisi ke-${updated.revision_count || 1}) dan catatan returan otomatis masuk ke modul Akuntan.`
+          : `Surat Jalan ${updated.do_number} berhasil direvisi (Revisi ke-${updated.revision_count || 1}). Data otomatis diperbarui.`,
+      });
+    } else {
+      setPopupAlert({
+        type: 'error',
+        title: 'Gagal Menyimpan Revisi',
+        message: 'Surat Jalan tidak ditemukan atau gagal diperbarui.',
+      });
     }
   };
 
@@ -374,17 +486,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
     } as any);
 
     // Tandai tempoSale ini TERKUNCI karena nota fisik belum diproses
-    const allSales = mockDatabaseService.getSales();
-    const target = allSales.find((s) => s.id === tempoSale.id);
-    if (target) {
-      target.is_invoice_locked = true;
-      target.receipt_note_entered = false;
-      try {
-        localStorage.setItem('SIMAK_ENTERPRISE_DB_SALES', JSON.stringify(allSales));
-      } catch {
-        // ignore
-      }
-    }
+    mockDatabaseService.updateSaleLock(tempoSale.id, true);
 
     // Create Surat Jalan Awal for the tempoSale
     mockDatabaseService.createDeliveryOrder({
@@ -415,118 +517,138 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <FileText className="w-5 h-5 text-teal-600" />
-            {isDistributor
-              ? 'Pengiriman Lapangan: Foto Barang Sampai & Retur'
-              : 'Dokumen Faktur & Surat Jalan (PDF Resmi A4)'}
+            {!canAccessInvoices
+              ? 'Surat Jalan Pengiriman (DO) & Catatan Returan'
+              : !canAccessDeliveries
+                ? 'Faktur Penjualan (Invoice) & Tagihan Dapur'
+                : 'Dokumen Faktur & Surat Jalan (PDF Resmi A4)'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            {isDistributor
-              ? 'Ambil foto bukti barang sampai di Dapur MBG dan laporkan retur / keluhan barang dari lapangan.'
-              : 'Unduh & cetak Faktur Penjualan (Lunas/Tempo) serta Surat Jalan Ekspedisi fisik dengan alur mandiri, revisi otomatis, & kuncian invoice.'}
+            {!canAccessInvoices
+              ? 'Kelola & cetak Surat Jalan fisik beserta catatan returan barang langsung di SJ (tanpa foto pengantaran).'
+              : !canAccessDeliveries
+                ? 'Kelola Faktur Penjualan (Lunas/Tempo) dan tagihan Dapur MBG resmi berformat PDF A4.'
+                : 'Unduh & cetak Faktur Penjualan (Lunas/Tempo) serta Surat Jalan Ekspedisi fisik.'}
           </p>
         </div>
 
-        {!isDistributor && (
         <div className="flex flex-wrap items-center gap-2">
-          {/* Tombol Buat Invoice Dapur (B2B Mark-Up) */}
-          <button
-            type="button"
-            onClick={() => {
-              setB2BLinkedKitchenOrderId(null);
-              setIsB2BInvoiceModalOpen(true);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-lime-400" />
-            <span>Buat Invoice Dapur</span>
-          </button>
-
-          {/* Tombol Catat Pesanan Dapur MBG */}
-          <button
-            type="button"
-            onClick={() => setIsKitchenOrderModalOpen(true)}
-            className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-lime-600" />
-            <span>Pesanan Dapur MBG</span>
-          </button>
-
-          {/* Tombol Terbitkan SJ Mandiri Lebih Awal */}
-          <button
-            type="button"
-            onClick={() => setIsStandaloneDOModalOpen(true)}
-            className="px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-          >
-            <Truck className="w-4 h-4" />
-            <span>Buat Surat Jalan</span>
-          </button>
-
-          {/* Tombol Menu Revisi SJ */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsRevisionModalOpen(true);
-              setRevisionSearchCode('');
-              setSelectedDOForRevision(null);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-lime-600" />
-            <span>Fitur Revisi SJ</span>
-          </button>
-
-          {sales.length === 0 && (
+          {/* Tombol Buat Invoice Dapur (Khusus Akuntan & Owner) */}
+          {canAccessInvoices && (
             <button
               type="button"
-              onClick={handleGenerateSampleInvoices}
-              className="px-3 py-1.5 rounded-xl bg-lime-100 hover:bg-lime-200 text-lime-900 border border-lime-300 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              onClick={() => {
+                setB2BLinkedKitchenOrderId(null);
+                setIsB2BInvoiceModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              <span>Isi Contoh Faktur &amp; SJ</span>
+              <FileText className="w-3.5 h-3.5 text-lime-400" />
+              <span>Buat Invoice Dapur</span>
             </button>
+          )}
+
+          {/* Tombol Catat Pesanan Dapur MBG (Admin, Akuntan (Darurat), & Owner) */}
+          {canAccessKitchenOrders && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingKitchenOrderId(null);
+                setKoKitchenName('Dapur MBG Banjarnegara 01');
+                setKoKitchenPhone('0812-3456-7890');
+                setKoKitchenAddress('Jl. Raya Banjarnegara');
+                setKoWeekLabel('Minggu 1 - Des 2026');
+                setKoTargetDate(new Date().toISOString().split('T')[0]);
+                setKoNotes('');
+                setKoItems([
+                  {
+                    productId: products[0]?.id || '',
+                    quantity: 10,
+                    sellingPrice: products[0]?.selling_price || 0,
+                  },
+                ]);
+                setIsKitchenOrderModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-lime-600" />
+              <span>Pesanan Dapur MBG</span>
+            </button>
+          )}
+
+          {/* Tombol Buat & Revisi Surat Jalan (Admin & Owner) */}
+          {canAccessDeliveries && !isDistributor && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsStandaloneDOModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+              >
+                <Truck className="w-4 h-4" />
+                <span>Buat Surat Jalan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsRevisionModalOpen(true);
+                  setRevisionSearchCode('');
+                  setSelectedDOForRevision(null);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-lime-600" />
+                <span>Revisi / Returan SJ</span>
+              </button>
+            </>
           )}
 
           {/* Tab Switcher */}
           <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('invoices')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'invoices'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Faktur Penjualan (Invoice)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('deliveries')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'deliveries'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5" />
-              <span>Surat Jalan Pengiriman (DO)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('kitchen-orders')}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'kitchen-orders'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Pesanan Dapur MBG ({kitchenOrders.length})</span>
-            </button>
+            {canAccessInvoices && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('invoices')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'invoices'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Faktur Penjualan (Invoice)</span>
+              </button>
+            )}
+            {canAccessDeliveries && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('deliveries')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'deliveries'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>Surat Jalan Pengiriman (DO)</span>
+              </button>
+            )}
+            {canAccessKitchenOrders && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('kitchen-orders')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'kitchen-orders'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Pesanan Dapur MBG ({kitchenOrders.length})</span>
+              </button>
+            )}
           </div>
         </div>
-        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -575,7 +697,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
       {activeTab === 'invoices' && (
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 uppercase text-[10px] tracking-wider">
                 <tr>
                   <th className="p-3">No. Faktur</th>
@@ -596,14 +718,23 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   </tr>
                 ) : (
                   filteredSales.map((s) => {
-                    const isPaid =
-                      s.payment_status === 'PAID' ||
-                      (s.paid_amount >= s.grand_total && s.payment_method !== 'CREDIT');
+                    const isPaid = isSalePaid(s);
                     const isLocked = Boolean(s.is_invoice_locked);
+                    const linkedOrder = kitchenOrders.find((ko) => ko.linked_invoice_number === s.receipt_number);
 
                     return (
                       <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="p-3 font-mono font-bold text-slate-900">{s.receipt_number}</td>
+                        <td className="p-3 font-mono font-bold text-slate-900">
+                          <div>{s.receipt_number}</div>
+                          {linkedOrder && (
+                            <div className="text-[10px] font-normal text-slate-500">
+                              {linkedOrder.order_number}
+                              {linkedOrder.status === 'REJECTED' && (
+                                <span className="ml-1 text-rose-600 font-bold">(Dikembalikan ke Admin)</span>
+                              )}
+                            </div>
+                          )}
+                        </td>
                         <td className="p-3">
                           <div className="text-slate-800 font-medium">
                             {new Date(s.created_at).toLocaleDateString('id-ID', {
@@ -612,7 +743,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                               year: 'numeric',
                             })}
                           </div>
-                          <div className="text-[10px] text-slate-400">{s.cashier_name || 'Kasir'}</div>
+                          <div className="text-[10px] text-slate-400">{s.cashier_name || 'Admin'}</div>
                         </td>
                         <td className="p-3">
                           <div className="font-semibold text-slate-900">{s.customer_name || 'Pelanggan Umum'}</div>
@@ -623,22 +754,58 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         </td>
                         <td className="p-3 text-center">
                           <div className="inline-flex flex-col items-center gap-1">
-                            {isPaid ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                LUNAS
-                              </span>
+                            {linkedOrder?.status === 'REJECTED' ? (
+                              <>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-300">
+                                  DITOLAK (MENUNGGU ADMIN)
+                                </span>
+                                {linkedOrder.rejection_reason && (
+                                  <span className="text-[10px] text-rose-600 max-w-[160px] truncate" title={linkedOrder.rejection_reason}>
+                                    {linkedOrder.rejection_reason}
+                                  </span>
+                                )}
+                              </>
+                            ) : isPaid ? (
+                              <>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  LUNAS
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleMarkPaid(s)}
+                                  className="text-[9px] text-slate-400 hover:text-slate-700 underline cursor-pointer"
+                                >
+                                  Batalkan Lunas
+                                </button>
+                              </>
                             ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
-                                TEMPO / BELUM LUNAS
-                              </span>
+                              <>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
+                                  BELUM LUNAS
+                                </span>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleMarkPaid(s)}
+                                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Tandai Lunas
+                                  </button>
+                                  {linkedOrder && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRejectingKitchenOrder(linkedOrder);
+                                        setRejectReasonText('');
+                                      }}
+                                      className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Tolak
+                                    </button>
+                                  )}
+                                </div>
+                              </>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleToggleMarkPaid(s)}
-                              className="text-[9px] text-slate-400 hover:text-slate-700 underline cursor-pointer"
-                            >
-                              Ubah status
-                            </button>
                           </div>
                         </td>
 
@@ -728,7 +895,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
       {activeTab === 'deliveries' && (
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 uppercase text-[10px] tracking-wider">
                 <tr>
                   <th className="p-3">No. Surat Jalan</th>
@@ -788,70 +955,47 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                             Rev #{d.revision_count}
                           </div>
                         ) : null}
-                        {(d.complaints?.length || 0) > 0 && (
-                          <div className="text-[9px] text-rose-700 font-bold mt-1">
-                            {d.complaints!.length} Keluhan Dapur
+                        {(d.return_notes || (d.complaints?.length || 0) > 0) && (
+                          <div className="text-[10px] text-rose-700 font-semibold mt-1">
+                            Returan: {d.return_notes || `${d.complaints!.length} catatan`}
                           </div>
                         )}
                       </td>
                       <td className="p-3 text-center">
                         <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
-                          {!isDistributor && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPrintDO(d)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Cetak SJ</span>
+                          </button>
+
+                          {d.status !== 'DELIVERED' && (
                             <button
                               type="button"
-                              onClick={() => handleOpenPrintDO(d)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                              onClick={() => {
+                                mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
+                                setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                              title="Tandai barang sudah sampai sesuai Surat Jalan"
                             >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>Cetak DO</span>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Tandai Sampai</span>
                             </button>
                           )}
 
                           <button
                             type="button"
-                            onClick={() => {
-                              setActiveDOForArrival(d);
-                              setArrivalPhotoUrl(d.delivery_photo_url || '');
-                            }}
-                            className={`px-2.5 py-1 rounded-lg border font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer ${
-                              d.status === 'DELIVERED'
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                                : 'bg-lime-400 border-lime-500 text-lime-950 hover:bg-lime-500'
-                            }`}
-                            title="Konfirmasi barang sampai & foto bukti di lokasi Dapur MBG"
+                            onClick={() => handleOpenRevisionModalWithDO(d)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                            title="Revisi data & tulis catatan returan di Surat Jalan ini"
                           >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>{d.status === 'DELIVERED' ? 'Foto Sampai' : 'Barang Sampai'}</span>
+                            <Edit className="w-3.5 h-3.5 text-lime-600" />
+                            <span>Revisi / Returan</span>
                           </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveDOForComplaint(d);
-                              setComplaintIssueType('KURANG');
-                              setComplaintItemName(d.items[0]?.product_name || '');
-                              setComplaintQtyAffected(1);
-                              setComplaintDescription('');
-                              setComplaintPhotoUrl('');
-                            }}
-                            className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                            title="Isi Form Keluhan / Retur Pengiriman"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Retur / Keluhan{(d.complaints?.length || 0) > 0 ? ` (${d.complaints!.length})` : ''}</span>
-                          </button>
-
-                          {!isDistributor && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenRevisionModalWithDO(d)}
-                              className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                              title="Revisi data Surat Jalan ini"
-                            >
-                              <Edit className="w-3.5 h-3.5 text-lime-600" />
-                              <span>Revisi</span>
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -887,10 +1031,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 const linkedDO = ko.linked_do_number
                   ? deliveryOrders.find((d) => d.do_number === ko.linked_do_number)
                   : undefined;
-                const isLinkedPaid =
-                  linkedSale &&
-                  (linkedSale.payment_status === 'PAID' ||
-                    (linkedSale.paid_amount >= linkedSale.grand_total && linkedSale.payment_method !== 'CREDIT'));
+                const isLinkedPaid = linkedSale ? isSalePaid(linkedSale) : false;
 
                 return (
                   <div key={ko.id} className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3 text-xs">
@@ -901,33 +1042,48 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         <div className="text-[11px] text-slate-500">{ko.kitchen_address}</div>
                       </div>
                       <div className="flex flex-col items-end gap-1">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-lime-100 text-lime-900 border border-lime-300">
-                          {ko.status}
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                            ko.status === 'REJECTED'
+                              ? 'bg-rose-100 text-rose-800 border-rose-300'
+                              : 'bg-lime-100 text-lime-900 border-lime-300'
+                          }`}
+                        >
+                          {ko.status === 'REJECTED' ? 'DITOLAK AKUNTAN' : ko.status}
                         </span>
                         {linkedSale && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleMarkPaid(linkedSale)}
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border cursor-pointer transition-colors ${
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
                               isLinkedPaid
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
                             }`}
-                            title="Klik untuk ubah status Lunas / Belum Lunas"
                           >
-                            {isLinkedPaid ? 'LUNAS (Ubah)' : 'BELUM LUNAS (Ubah)'}
-                          </button>
+                            {isLinkedPaid ? 'INVOICE LUNAS' : 'BELUM LUNAS'}
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="space-y-1 text-[11px]">
-                      {ko.items.map((it, idx) => (
-                        <div key={idx} className="flex justify-between text-slate-700">
-                          <span>{it.product_name} ({it.quantity} {it.unit})</span>
-                          <span className="font-mono font-semibold">Rp {(it.selling_price * it.quantity).toLocaleString('id-ID')}</span>
+                    {ko.status === 'REJECTED' && ko.rejection_reason && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold">Catatan Penolakan Akuntan:</span> {ko.rejection_reason}
                         </div>
-                      ))}
+                      </div>
+                    )}
+
+                    <div className="space-y-1 text-[11px]">
+                      {ko.items.map((it, idx) => {
+                        const unitPrice = Number(it.selling_price ?? (it as any).selling_unit_price ?? 0) || 0;
+                        return (
+                          <div key={idx} className="flex justify-between text-slate-700">
+                            <span>{it.product_name} ({it.quantity} {it.unit})</span>
+                            <span className="font-mono font-semibold">Rp {(unitPrice * (Number(it.quantity) || 0)).toLocaleString('id-ID')}</span>
+                          </div>
+                        );
+                      })}
                     </div>
 
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-[11px] font-mono">
@@ -946,69 +1102,145 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                     </div>
 
                     <div className="flex flex-wrap gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (linkedDO) {
-                            handleOpenPrintDO(linkedDO);
-                            return;
-                          }
-                          const newDO = mockDatabaseService.createDeliveryOrder({
-                            customerName: ko.kitchen_name,
-                            customerPhone: ko.kitchen_phone,
-                            shippingAddress: ko.kitchen_address,
-                            driverName: 'Sodik (Distribusi)',
-                            vehicleNumber: 'R-8921-DA',
-                            deliveryDate: ko.delivery_target_date,
-                            isStandalone: true,
-                            notes: `Pesanan ${ko.order_number} (${ko.week_label})`,
-                            items: ko.items.map((it) => ({
-                              product_id: it.product_id,
-                              product_name: it.product_name,
-                              quantity: it.quantity,
-                              unit: it.unit,
-                            })),
-                          });
-                          mockDatabaseService.updateKitchenOrder(ko.id, {
-                            status: 'SHIPPED',
-                            linked_do_number: newDO.do_number,
-                          });
-                          setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
-                          setKitchenOrders(mockDatabaseService.getKitchenOrders());
-                          handleOpenPrintDO(newDO);
-                        }}
-                        className="flex-1 py-1.5 px-3 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer flex items-center justify-center gap-1"
-                      >
-                        <Truck className="w-3.5 h-3.5" />
-                        <span>{ko.linked_do_number ? `SJ: ${ko.linked_do_number}` : 'Buat Surat Jalan'}</span>
-                      </button>
+                      {/* Surat Jalan: Hanya Admin & Owner (tidak tampil jika pesanan ditolak Akuntan) */}
+                      {canAccessDeliveries && !isDistributor && ko.status !== 'REJECTED' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (linkedDO) {
+                              handleOpenPrintDO(linkedDO);
+                              return;
+                            }
+                            const newDO = mockDatabaseService.createDeliveryOrder({
+                              customerName: ko.kitchen_name,
+                              customerPhone: ko.kitchen_phone,
+                              shippingAddress: ko.kitchen_address,
+                              driverName: 'Sodik (Distribusi)',
+                              vehicleNumber: 'R-8921-DA',
+                              deliveryDate: ko.delivery_target_date,
+                              isStandalone: true,
+                              notes: `Pesanan ${ko.order_number} (${ko.week_label})`,
+                              items: ko.items.map((it) => ({
+                                product_id: it.product_id,
+                                product_name: it.product_name,
+                                quantity: it.quantity,
+                                unit: it.unit,
+                              })),
+                            });
+                            mockDatabaseService.updateKitchenOrder(ko.id, {
+                              status: 'SHIPPED',
+                              linked_do_number: newDO.do_number,
+                            });
+                            setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                            setKitchenOrders(mockDatabaseService.getKitchenOrders());
+                            setPopupAlert({
+                              type: 'success',
+                              title: 'Surat Jalan Berhasil Dibuat!',
+                              message: `Surat Jalan ${newDO.do_number} berhasil dibuat. Klik tombol SJ: ${newDO.do_number} untuk melihat atau mencetak dokumen.`,
+                            });
+                          }}
+                          className="flex-1 py-1.5 px-3 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer flex items-center justify-center gap-1"
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                          <span>{ko.linked_do_number ? `SJ: ${ko.linked_do_number}` : 'Buat Surat Jalan'}</span>
+                        </button>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (linkedSale) {
-                            handleOpenPrintInvoice(linkedSale);
-                            return;
-                          }
-                          setB2BLinkedKitchenOrderId(ko.id);
-                          setB2BCustomerName(ko.kitchen_name);
-                          setB2BCustomerPhone(ko.kitchen_phone || '-');
-                          setB2BCustomerAddress(ko.kitchen_address);
-                          setB2BNotes(`Tagihan ${ko.order_number} (${ko.week_label})`);
-                          setB2BItems(
-                            ko.items.map((it) => ({
-                              productId: it.product_id,
-                              quantity: it.quantity,
-                              unitPrice: it.selling_price,
-                            }))
-                          );
-                          setIsB2BInvoiceModalOpen(true);
-                        }}
-                        className="flex-1 py-1.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-lime-400" />
-                        <span>{ko.linked_invoice_number ? `INV: ${ko.linked_invoice_number}` : 'Terbitkan Invoice'}</span>
-                      </button>
+                      {/* Invoice: Hanya Akuntan & Owner */}
+                      {canAccessInvoices && (
+                        ko.status === 'REJECTED' ? (
+                          <div className="flex-1 py-1.5 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-center flex items-center justify-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            <span>Invoice Ditolak (Menunggu Edit Admin)</span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (linkedSale) {
+                                handleOpenPrintInvoice(linkedSale);
+                                return;
+                              }
+                              setB2BLinkedKitchenOrderId(ko.id);
+                              setB2BCustomerName(ko.kitchen_name);
+                              setB2BCustomerPhone(ko.kitchen_phone || '-');
+                              setB2BCustomerAddress(ko.kitchen_address);
+                              setB2BNotes(`Tagihan ${ko.order_number} (${ko.week_label})`);
+                              setB2BItems(
+                                ko.items.map((it) => ({
+                                  productId: it.product_id,
+                                  quantity: it.quantity,
+                                  unitPrice: Number(it.selling_price ?? (it as any).selling_unit_price ?? 0) || 0,
+                                }))
+                              );
+                              setIsB2BInvoiceModalOpen(true);
+                            }}
+                            className="flex-1 py-1.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-lime-400" />
+                            <span>{ko.linked_invoice_number ? `INV: ${ko.linked_invoice_number}` : 'Terbitkan Invoice'}</span>
+                          </button>
+                        )
+                      )}
+
+                      {/* Edit Ulang Pesanan: Hanya Admin & Owner */}
+                      {canAccessDeliveries && !isDistributor && (ko.status === 'REJECTED' || !isLinkedPaid) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingKitchenOrderId(ko.id);
+                            setKoKitchenName(ko.kitchen_name);
+                            setKoKitchenPhone(ko.kitchen_phone || '-');
+                            setKoKitchenAddress(ko.kitchen_address);
+                            setKoWeekLabel(ko.week_label);
+                            setKoTargetDate(ko.delivery_target_date);
+                            setKoNotes(ko.notes || '');
+                            setKoItems(
+                              ko.items.map((it) => ({
+                                productId: it.product_id,
+                                quantity: it.quantity,
+                                sellingPrice: Number(it.selling_price ?? (it as any).selling_unit_price ?? 0) || 0,
+                              }))
+                            );
+                            setIsKitchenOrderModalOpen(true);
+                          }}
+                          className={`py-1.5 px-3 rounded-xl font-bold cursor-pointer flex items-center justify-center gap-1 ${
+                            ko.status === 'REJECTED'
+                              ? 'flex-1 bg-rose-600 hover:bg-rose-700 text-white'
+                              : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <Edit className="w-3.5 h-3.5" />
+                          <span>{ko.status === 'REJECTED' ? 'Perbaiki & Ajukan Ulang' : 'Edit Ulang'}</span>
+                        </button>
+                      )}
+
+                      {/* Akuntan / Owner: Tandai Lunas & Tolak/Kembalikan */}
+                      {canAccessInvoices && ko.status !== 'REJECTED' && !isLinkedPaid && (
+                        <>
+                          {linkedSale && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMarkPaid(linkedSale)}
+                              className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Tandai Lunas</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingKitchenOrder(ko);
+                              setRejectReasonText('');
+                            }}
+                            className="py-1.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            <span>Tolak</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -1308,6 +1540,19 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   />
                 </div>
 
+                <div>
+                  <label className="block text-rose-700 font-semibold mb-1">
+                    Catatan Returan / Selisih Barang (Dicetak di Surat Jalan):
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={revisionReturnNotes}
+                    onChange={(e) => setRevisionReturnNotes(e.target.value)}
+                    placeholder="Kosongkan jika tidak ada returan. Contoh: Retur Telur 2 kg (pecah), minta diganti..."
+                    className="w-full px-3 py-2 rounded-xl bg-rose-50/50 border border-rose-200 text-slate-900 focus:bg-white focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-slate-700 font-semibold mb-1">Sopir Armada:</label>
@@ -1333,14 +1578,74 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
 
                 {/* Edit Items in Revision */}
                 <div className="pt-2 border-t border-slate-100">
-                  <label className="block text-slate-700 font-semibold mb-2">
-                    Koreksi Kuantitas &amp; Muatan Barang (Revisi):
-                  </label>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-slate-700 font-semibold">
+                      Koreksi Kuantitas &amp; Muatan Barang (Revisi):
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const usedIds = new Set(revisionItems.map((i) => i.product_id));
+                        const nextProd = products.find((p) => !usedIds.has(p.id)) || products[0];
+                        setRevisionItems([
+                          ...revisionItems,
+                          {
+                            product_id: nextProd?.id || `custom-${Date.now()}`,
+                            product_name: nextProd?.name || '',
+                            quantity: 1,
+                            unit: nextProd?.unit || 'pcs',
+                          },
+                        ]);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Tambah Barang Lain</span>
+                    </button>
+                  </div>
                   <div className="space-y-2">
                     {revisionItems.map((item, idx) => (
                       <div key={idx} className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2">
-                        <div className="flex-1 font-semibold text-slate-800">
-                          {item.product_name}
+                        <div className="flex-1 min-w-0">
+                          {products.length > 0 ? (
+                            <select
+                              value={products.some((p) => p.id === item.product_id) ? item.product_id : ''}
+                              onChange={(e) => {
+                                const selected = products.find((p) => p.id === e.target.value);
+                                if (!selected) return;
+                                const updated = [...revisionItems];
+                                updated[idx] = {
+                                  ...updated[idx],
+                                  product_id: selected.id,
+                                  product_name: selected.name,
+                                  unit: selected.unit,
+                                };
+                                setRevisionItems(updated);
+                              }}
+                              className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800"
+                            >
+                              {!products.some((p) => p.id === item.product_id) && (
+                                <option value="">{item.product_name || 'Pilih Barang...'}</option>
+                              )}
+                              {products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.unit})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={item.product_name}
+                              onChange={(e) => {
+                                const updated = [...revisionItems];
+                                updated[idx].product_name = e.target.value;
+                                setRevisionItems(updated);
+                              }}
+                              placeholder="Nama barang..."
+                              className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800"
+                            />
+                          )}
                         </div>
                         <div className="w-20">
                           <input
@@ -1352,12 +1657,24 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                               updated[idx].quantity = Number(e.target.value) || 1;
                               setRevisionItems(updated);
                             }}
-                            className="w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-center font-bold"
+                            className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-center font-bold"
                           />
                         </div>
-                        <div className="w-16 text-slate-500 font-medium text-[11px]">
+                        <div className="w-16 text-slate-500 font-medium text-[11px] truncate text-center">
                           {item.unit}
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (revisionItems.length <= 1) return;
+                            setRevisionItems(revisionItems.filter((_, i) => i !== idx));
+                          }}
+                          disabled={revisionItems.length <= 1}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
+                          title="Hapus baris barang"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -1769,16 +2086,44 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 });
 
                 if (b2bLinkedKitchenOrderId) {
+                  const ko = kitchenOrders.find((x) => x.id === b2bLinkedKitchenOrderId);
+                  let linkedDoNum = ko?.linked_do_number;
+                  if (ko && !linkedDoNum) {
+                    const autoDO = mockDatabaseService.createDeliveryOrder({
+                      saleId: newSale.id,
+                      saleReceiptNumber: newSale.receipt_number,
+                      customerName: b2bCustomerName,
+                      customerPhone: b2bCustomerPhone,
+                      shippingAddress: b2bCustomerAddress,
+                      driverName: 'Sodik (Distribusi)',
+                      vehicleNumber: 'R-8921-DA',
+                      deliveryDate: ko.delivery_target_date,
+                      notes: `Otomatis terbit dari Invoice ${newSale.receipt_number} (${ko.order_number})`,
+                      items: saleItems.map((it) => ({
+                        product_id: it.product.id,
+                        product_name: it.product.name,
+                        quantity: it.quantity,
+                        unit: it.product.unit,
+                      })),
+                    });
+                    linkedDoNum = autoDO.do_number;
+                    setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                  }
                   mockDatabaseService.updateKitchenOrder(b2bLinkedKitchenOrderId, {
                     status: 'INVOICED',
                     linked_invoice_number: newSale.receipt_number,
+                    ...(linkedDoNum ? { linked_do_number: linkedDoNum } : {}),
                   });
                   setKitchenOrders(mockDatabaseService.getKitchenOrders());
                 }
 
                 setSales(mockDatabaseService.getSales());
                 setIsB2BInvoiceModalOpen(false);
-                handleOpenPrintInvoice(newSale);
+                setPopupAlert({
+                  type: 'success',
+                  title: 'Invoice Terbit & Surat Jalan Siap di Admin!',
+                  message: `Invoice ${newSale.receipt_number} berhasil diterbitkan (${b2bPaymentMethod === 'CREDIT' ? 'BELUM LUNAS' : 'LUNAS'}) dan Surat Jalan otomatis tersedia di modul Admin.`,
+                });
               }}
               className="space-y-3.5 text-xs"
             >
@@ -1948,15 +2293,20 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Catat Pesanan Mingguan Dapur MBG
+                  {editingKitchenOrderId ? 'Edit Ulang Pesanan Dapur MBG' : 'Catat Pesanan Mingguan Dapur MBG'}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Daftar kebutuhan mingguan dapur sebagai acuan belanja supplier, Surat Jalan, &amp; Invoice.
+                  {editingKitchenOrderId
+                    ? 'Perbaiki bahan/qty pesanan yang ditolak Akuntan, lalu kirim ulang sebagai Invoice Belum Lunas.'
+                    : 'Pesanan yang disimpan langsung menerbitkan Invoice berstatus BELUM LUNAS ke Akuntan.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsKitchenOrderModalOpen(false)}
+                onClick={() => {
+                  setIsKitchenOrderModalOpen(false);
+                  setEditingKitchenOrderId(null);
+                }}
                 className="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer"
               >
                 &times;
@@ -1982,18 +2332,98 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   .filter(Boolean) as KitchenOrder['items'];
                 if (items.length === 0) return;
 
-                mockDatabaseService.createKitchenOrder({
-                  kitchenName: koKitchenName,
-                  kitchenPhone: koKitchenPhone,
-                  kitchenAddress: koKitchenAddress,
-                  weekLabel: koWeekLabel,
-                  deliveryTargetDate: koTargetDate,
-                  items,
-                  notes: koNotes || undefined,
-                  createdBy: currentUser.name,
-                });
+                if (editingKitchenOrderId) {
+                  const existingOrder = kitchenOrders.find((x) => x.id === editingKitchenOrderId);
+                  const totalEst = items.reduce((s, it) => s + (it.estimated_cost || 0) * (it.quantity || 0), 0);
+                  const totalSell = items.reduce((s, it) => s + (it.selling_price || 0) * (it.quantity || 0), 0);
+
+                  mockDatabaseService.updateKitchenOrder(editingKitchenOrderId, {
+                    kitchen_name: koKitchenName,
+                    kitchen_phone: koKitchenPhone,
+                    kitchen_address: koKitchenAddress,
+                    week_label: koWeekLabel,
+                    delivery_target_date: koTargetDate,
+                    items,
+                    total_estimated_cost: totalEst,
+                    total_selling_amount: totalSell,
+                    notes: koNotes || undefined,
+                    status: 'INVOICED',
+                    rejection_reason: '',
+                  });
+
+                  if (existingOrder?.linked_invoice_number) {
+                    const linkedSale = sales.find((s) => s.receipt_number === existingOrder.linked_invoice_number);
+                    if (linkedSale) {
+                      const updatedSaleItems = items.map((it, idx) => ({
+                        id: `si-${Date.now()}-${idx}`,
+                        product_id: it.product_id,
+                        product_name: it.product_name,
+                        quantity: it.quantity,
+                        unit_price: it.selling_price,
+                        unit_cogs: it.estimated_cost,
+                        subtotal: it.selling_price * it.quantity,
+                      }));
+                      mockDatabaseService.updateSaleDetails(linkedSale.id, {
+                        items: updatedSaleItems,
+                        subtotal_amount: totalSell,
+                        grand_total: totalSell,
+                        total_cogs: totalEst,
+                        customer_name: koKitchenName,
+                        customer_phone: koKitchenPhone,
+                        customer_address: koKitchenAddress,
+                        due_date: koTargetDate,
+                        notes: `Pesanan ${existingOrder.order_number} (${koWeekLabel})`,
+                      });
+                    }
+                  }
+                } else {
+                  const createdOrder = mockDatabaseService.createKitchenOrder({
+                    kitchenName: koKitchenName,
+                    kitchenPhone: koKitchenPhone,
+                    kitchenAddress: koKitchenAddress,
+                    weekLabel: koWeekLabel,
+                    deliveryTargetDate: koTargetDate,
+                    items,
+                    notes: koNotes || undefined,
+                    createdBy: currentUser.name,
+                  });
+
+                  const saleLineItems = koItems
+                    .map((it) => {
+                      const p = products.find((x) => x.id === it.productId);
+                      if (!p) return null;
+                      return {
+                        product: p,
+                        quantity: Number(it.quantity) || 1,
+                        customUnitPrice: Number(it.sellingPrice) || p.selling_price,
+                      };
+                    })
+                    .filter(Boolean) as { product: typeof products[0]; quantity: number; customUnitPrice: number }[];
+
+                  if (saleLineItems.length > 0) {
+                    const newSale = mockDatabaseService.createSale({
+                      items: saleLineItems,
+                      paymentMethod: 'CREDIT',
+                      paidAmount: 0,
+                      user: currentUser,
+                      customerName: koKitchenName,
+                      customerPhone: koKitchenPhone,
+                      customerAddress: koKitchenAddress,
+                      dueDate: koTargetDate,
+                      notes: `Pesanan ${createdOrder.order_number} (${koWeekLabel})`,
+                    });
+
+                    mockDatabaseService.updateKitchenOrder(createdOrder.id, {
+                      status: 'INVOICED',
+                      linked_invoice_number: newSale.receipt_number,
+                    });
+                  }
+                }
+
+                setSales(mockDatabaseService.getSales());
                 setKitchenOrders(mockDatabaseService.getKitchenOrders());
                 setIsKitchenOrderModalOpen(false);
+                setEditingKitchenOrderId(null);
                 setActiveTab('kitchen-orders');
               }}
               className="space-y-3 text-xs"
@@ -2109,7 +2539,10 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsKitchenOrderModalOpen(false)}
+                  onClick={() => {
+                    setIsKitchenOrderModalOpen(false);
+                    setEditingKitchenOrderId(null);
+                  }}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-medium cursor-pointer"
                 >
                   Batal
@@ -2118,7 +2551,78 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
                 >
-                  Simpan Pesanan Dapur
+                  {editingKitchenOrderId ? 'Simpan & Kirim Ulang ke Akuntan' : 'Simpan & Terbitkan Invoice (Belum Lunas)'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tolak / Kembalikan Pesanan ke Admin (dari Akuntan) */}
+      {rejectingKitchenOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-rose-700 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>Tolak &amp; Kembalikan ke Admin</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {rejectingKitchenOrder.order_number} &bull; {rejectingKitchenOrder.kitchen_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectingKitchenOrder(null)}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!rejectReasonText.trim()) return;
+                mockDatabaseService.updateKitchenOrder(rejectingKitchenOrder.id, {
+                  status: 'REJECTED',
+                  rejection_reason: rejectReasonText.trim(),
+                });
+                setKitchenOrders(mockDatabaseService.getKitchenOrders());
+                setRejectingKitchenOrder(null);
+                setRejectReasonText('');
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  Alasan Penolakan / Bahan yang Perlu Diedit Admin:
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={rejectReasonText}
+                  onChange={(e) => setRejectReasonText(e.target.value)}
+                  placeholder="Contoh: Kurang bahan yang dipesan, tambahkan minyak goreng 20 pouch..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectingKitchenOrder(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                >
+                  Kembalikan ke Admin
                 </button>
               </div>
             </form>
@@ -2139,6 +2643,8 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
           }}
         />
       )}
+
+      <PopupAlertModal alert={popupAlert} onClose={() => setPopupAlert(null)} />
     </div>
   );
 };

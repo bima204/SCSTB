@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'cashier' | 'accountant' | 'owner';
+export type UserRole = 'admin' | 'distribusi' | 'cashier' | 'accountant' | 'owner';
 
 export type PaymentMethod = 'CASH' | 'BANK' | 'CREDIT' | 'QRIS';
 export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -89,6 +89,8 @@ export interface PurchaseAndExpense {
   creator_name?: string;
   approved_by?: string;
   approved_at?: string;
+  is_paid?: boolean;
+  paid_at?: string;
   created_at: string;
 }
 
@@ -161,6 +163,7 @@ export interface DeliveryOrder {
   delivery_photo_url?: string;
   delivered_at?: string;
   delivered_by?: string;
+  return_notes?: string;
   complaints?: DeliveryComplaint[];
   items: {
     product_id: string;
@@ -247,7 +250,8 @@ export interface KitchenOrder {
   items: KitchenOrderItem[];
   total_estimated_cost: number;
   total_selling_amount: number;
-  status: 'REQUESTED' | 'SHOPPING' | 'SHIPPED' | 'INVOICED';
+  status: 'REQUESTED' | 'SHOPPING' | 'SHIPPED' | 'INVOICED' | 'REJECTED';
+  rejection_reason?: string;
   linked_do_number?: string;
   linked_invoice_number?: string;
   notes?: string;

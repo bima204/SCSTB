@@ -33,12 +33,19 @@ const INITIAL_SHIFTS: Shift[] = [
   { id: 'shift-siang', shift_name: 'Shift Siang (13:00 - 21:00)', start_time: '13:00:00', end_time: '21:00:00', grace_period_minutes: 15 },
 ];
 
-const INITIAL_USERS: User[] = [
-  { id: 'usr-admin-1', name: 'Diki (Admin Gudang)', email: 'diki@simak.local', role: 'admin', pin_code: '202511001AG', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
-  { id: 'usr-admin-2', name: 'Sodik (Distribusi)', email: 'sodik@simak.local', role: 'admin', pin_code: '202511002AP', shift_id: 'shift-pagi', daily_wage: 130000, late_penalty_hourly: 25000, is_active: true },
-  { id: 'usr-accountant-1', name: 'Karina', email: 'accountant@simak.local', role: 'accountant', pin_code: '202511003AK', shift_id: 'shift-pagi', daily_wage: 150000, late_penalty_hourly: 30000, is_active: true },
-  { id: 'usr-owner-1', name: 'Denny Yulloh', email: 'owner@simak.local', role: 'owner', pin_code: '999888', daily_wage: 0, late_penalty_hourly: 0, is_active: true },
-];
+// User master list - diambil dari tabel `users` di database MySQL (tidak ada user hardcoded di code)
+const INITIAL_USERS: User[] = [];
+
+const GUEST_PLACEHOLDER: User = {
+  id: '',
+  name: 'Belum Login',
+  email: '',
+  role: 'admin',
+  pin_code: '',
+  daily_wage: 0,
+  late_penalty_hourly: 0,
+  is_active: false,
+};
 
 const INITIAL_COA: ChartOfAccount[] = [
   { code: '1-101', name: 'Kas Laci Kasir', category: 'ASSET', normal_balance: 'DEBIT', description: 'Uang tunai kasir operasional' },
@@ -57,15 +64,25 @@ const INITIAL_COA: ChartOfAccount[] = [
   { code: '5-104', name: 'Beban Selisih Stok & Kerusakan', category: 'EXPENSE', normal_balance: 'DEBIT', description: 'Barang rusak / kedaluwarsa' },
 ];
 
-// Product master list - ready for real inventory
-const INITIAL_PRODUCTS: Product[] = [
-  { id: 'prd-1', sku: 'SKU-MYS-01', barcode: '8999999010011', name: 'Minyak Goreng Sania 2L', category: 'Sembako', unit: 'pouch', cost_price: 32000, selling_price: 37500, current_stock: 0, min_stock_alert: 10 },
-  { id: 'prd-2', sku: 'SKU-BRS-05', barcode: '8999999010028', name: 'Beras Ramos Super 5Kg', category: 'Sembako', unit: 'karung', cost_price: 64000, selling_price: 74000, current_stock: 0, min_stock_alert: 8 },
-  { id: 'prd-3', sku: 'SKU-GUL-01', barcode: '8999999010035', name: 'Gulaku Premium 1Kg', category: 'Sembako', unit: 'kg', cost_price: 14500, selling_price: 17500, current_stock: 0, min_stock_alert: 15 },
-  { id: 'prd-4', sku: 'SKU-TLL-01', barcode: '8999999010042', name: 'Telur Ayam Ras Fresh 1Kg', category: 'Sembako', unit: 'kg', cost_price: 24000, selling_price: 28000, current_stock: 0, min_stock_alert: 10 },
-  { id: 'prd-5', sku: 'SKU-KOP-01', barcode: '8999999010059', name: 'Kopi Kapal Api Special Mix 20x24g', category: 'Minuman', unit: 'pack', cost_price: 12500, selling_price: 15500, current_stock: 0, min_stock_alert: 10 },
-  { id: 'prd-6', sku: 'SKU-MIE-01', barcode: '8999999010066', name: 'Indomie Goreng Spesial 85g', category: 'Makanan Ringan', unit: 'pcs', cost_price: 2800, selling_price: 3500, current_stock: 0, min_stock_alert: 24 },
-];
+// Product master list - kosong (tidak ada data dummy)
+const INITIAL_PRODUCTS: Product[] = [];
+
+const PURGE_FLAG_KEY = 'SIMAK_PURGE_TRANSACTIONS_20261202_V3';
+try {
+  if (typeof window !== 'undefined' && !localStorage.getItem(PURGE_FLAG_KEY)) {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(STORAGE_KEY_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem(PURGE_FLAG_KEY, '1');
+  }
+} catch {
+  // Ignore storage errors
+}
 
 function getStored<T>(key: string, defaultVal: T): T {
   try {
@@ -89,14 +106,16 @@ export const mockDatabaseService = {
   // Current active user
   getCurrentUser(): User {
     const users = this.getUsers();
-    const defaultUser = users[0] || INITIAL_USERS[0];
-    const stored = getStored<User>('CURRENT_USER', defaultUser);
-    const matched = users.find((u) => u.id === stored.id);
-    if (matched) {
-      if (matched.name !== stored.name || matched.pin_code !== stored.pin_code || matched.role !== stored.role) {
-        this.setCurrentUser(matched);
+    const defaultUser = users[0] || GUEST_PLACEHOLDER;
+    const stored = getStored<User | null>('CURRENT_USER', null);
+    if (stored && stored.id) {
+      const matched = users.find((u) => u.id === stored.id);
+      if (matched) {
+        if (matched.name !== stored.name || matched.pin_code !== stored.pin_code || matched.role !== stored.role) {
+          this.setCurrentUser(matched);
+        }
+        return matched;
       }
-      return matched;
     }
     return defaultUser;
   },
@@ -112,6 +131,7 @@ export const mockDatabaseService = {
       'usr-admin-1': { oldPin: '112233', newPin: '202511001AG' },
       'usr-admin-2': { oldPin: '445566', newPin: '202511002AP' },
       'usr-accountant-1': { oldPin: '654321', newPin: '202511003AK' },
+      'usr-owner-1': { oldPin: '999888', newPin: '12345' },
     };
     const legacyNameMap: Record<string, { oldName: string; newName: string }> = {
       'usr-accountant-1': { oldName: 'Dewi Lestari, SE', newName: 'Karina' },
@@ -129,6 +149,10 @@ export const mockDatabaseService = {
       if (nameRule && next.name === nameRule.oldName) {
         changed = true;
         next = { ...next, name: nameRule.newName };
+      }
+      if (u.id === 'usr-admin-2' && next.role === 'admin') {
+        changed = true;
+        next = { ...next, role: 'distribusi' };
       }
       return next;
     });
@@ -151,7 +175,7 @@ export const mockDatabaseService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(created),
-    }).catch(() => {});
+    }).catch(() => { });
 
     return created;
   },
@@ -171,8 +195,8 @@ export const mockDatabaseService = {
     fetch(`/api/users/${userId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }).catch(() => {});
+      body: JSON.stringify(users[idx]),
+    }).catch(() => { });
 
     return users[idx];
   },
@@ -188,7 +212,7 @@ export const mockDatabaseService = {
 
     fetch(`/api/users/${userId}`, {
       method: 'DELETE',
-    }).catch(() => {});
+    }).catch(() => { });
 
     return { success: true, message: `Akun ${target.name} berhasil dihapus.` };
   },
@@ -221,7 +245,7 @@ export const mockDatabaseService = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ current_pin: currentPin, new_pin: newPin }),
-    }).catch(() => {});
+    }).catch(() => { });
 
     return { success: true, message: 'PIN keamanan berhasil diperbarui!' };
   },
@@ -262,13 +286,13 @@ export const mockDatabaseService = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product),
-      }).catch(() => {});
+      }).catch(() => { });
     } else {
       fetch(`/api/products/${product.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product),
-      }).catch(() => {});
+      }).catch(() => { });
     }
   },
 
@@ -282,7 +306,7 @@ export const mockDatabaseService = {
 
     fetch(`/api/products/${productId}`, {
       method: 'DELETE',
-    }).catch(() => {});
+    }).catch(() => { });
 
     return { success: true, message: 'Produk berhasil dihapus.' };
   },
@@ -354,6 +378,13 @@ export const mockDatabaseService = {
 
     list.unshift(newRecord);
     setStored('PURCHASES_EXPENSES', list);
+
+    fetch('/api/purchases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRecord),
+    }).catch(() => { });
+
     return newRecord;
   },
 
@@ -382,6 +413,13 @@ export const mockDatabaseService = {
 
     list.unshift(newRecord);
     setStored('PURCHASES_EXPENSES', list);
+
+    fetch('/api/purchases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newRecord),
+    }).catch(() => { });
+
     return newRecord;
   },
 
@@ -427,6 +465,20 @@ export const mockDatabaseService = {
       reason: params.reason,
     });
     this.addJournals(journals);
+
+    fetch('/api/stock-adjustments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        productId: product.id,
+        productName: product.name,
+        quantity: params.quantity,
+        costPrice: product.cost_price,
+        reason: params.reason,
+        userId: params.user.id,
+        userName: params.user.name,
+      }),
+    }).catch(() => { });
   },
 
   // Approve Transaction in Accountant Queue
@@ -448,6 +500,12 @@ export const mockDatabaseService = {
       }
     }
     setStored('JOURNALS', journals);
+
+    fetch(`/api/transactions/${transactionId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approverId: approver.id }),
+    }).catch(() => { });
   },
 
   // Reject Transaction with rollback if Purchase
@@ -494,16 +552,35 @@ export const mockDatabaseService = {
       }
     }
     setStored('JOURNALS', journals);
+
+    fetch(`/api/transactions/${transactionId}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approverId: approver.id, approverName: approver.name, reason }),
+    }).catch(() => { });
   },
 
-  // Pay Supplier Debt
-  paySupplierDebt(purchaseId: string, paymentAmount: number, user: User): void {
+  // Pay Supplier Debt (Idempotent: cannot pay twice)
+  paySupplierDebt(purchaseId: string, paymentAmount: number, user: User): boolean {
     const list = this.getPurchasesAndExpenses();
     const tx = list.find((t) => t.id === purchaseId);
-    if (!tx) return;
+    if (!tx) return false;
+
+    const alreadyJournaled = this.getJournals().some((j) => j.id === `gl-pay-${purchaseId}-dr`);
+    if (tx.is_paid || alreadyJournaled) {
+      if (!tx.is_paid) {
+        tx.is_paid = true;
+        setStored('PURCHASES_EXPENSES', list);
+      }
+      return false;
+    }
 
     const payRef = `PAY-DEBT-${Date.now().toString().slice(-6)}`;
     const date = new Date().toISOString();
+
+    tx.is_paid = true;
+    tx.paid_at = date;
+    setStored('PURCHASES_EXPENSES', list);
 
     // Journal: Debit 2-101 Utang Supplier, Credit 1-102 Bank
     const journals: JournalEntry[] = [
@@ -537,6 +614,19 @@ export const mockDatabaseService = {
       },
     ];
     this.addJournals(journals);
+
+    fetch(`/api/purchases/${purchaseId}/pay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        paymentAmount,
+        userId: user.id,
+        invoiceNumber: tx.invoice_number,
+        supplierName: tx.supplier_name,
+      }),
+    }).catch(() => { });
+
+    return true;
   },
 
   // Settle Customer Receivable (Piutang Dapur MBG 1-103)
@@ -557,7 +647,11 @@ export const mockDatabaseService = {
     sales[idx] = updated;
     setStored('SALES', sales);
 
-    fetch(`/api/sales/${saleId}/settle`, { method: 'POST' }).catch(() => {});
+    fetch(`/api/sales/${saleId}/settle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentMethod, userId: user.id }),
+    }).catch(() => { });
 
     const payRef = `RCV-${Date.now().toString().slice(-6)}`;
     const date = new Date().toISOString();
@@ -627,7 +721,7 @@ export const mockDatabaseService = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(complaints[cIdx]),
-    }).catch(() => {});
+    }).catch(() => { });
 
     if (lossAmount > 0) {
       const ref = `CMP-${Date.now().toString().slice(-6)}`;
@@ -752,6 +846,24 @@ export const mockDatabaseService = {
     sales.unshift(saleRecord);
     setStored('SALES', sales);
 
+    fetch('/api/sales', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: saleId,
+        receiptNumber,
+        items: params.items,
+        paymentMethod: params.paymentMethod,
+        paidAmount: params.paidAmount,
+        user: params.user,
+        customerName: saleRecord.customer_name,
+        customerPhone: saleRecord.customer_phone,
+        customerAddress: saleRecord.customer_address,
+        dueDate: saleRecord.due_date,
+        notes: saleRecord.notes,
+      }),
+    }).catch(() => { });
+
     // Auto-journal POS sale (APPROVED instantly)
     const journals = generateSaleJournals({
       saleId,
@@ -770,12 +882,69 @@ export const mockDatabaseService = {
     const sales = this.getSales();
     const s = sales.find((x) => x.id === saleId);
     if (s) {
-      s.payment_status = status;
       if (status === 'PAID') {
-        s.paid_amount = s.grand_total;
+        this.settleCustomerReceivable(saleId, 'BANK', this.getCurrentUser());
+        return;
       }
+      s.payment_status = 'UNPAID';
+      s.paid_amount = 0;
       setStored('SALES', sales);
+
+      // Hapus jurnal pelunasan jika dibatalkan
+      const journals = this.getJournals().filter(
+        (j) => j.id !== `gl-rcv-${saleId}-dr` && j.id !== `gl-rcv-${saleId}-cr`
+      );
+      setStored('JOURNALS', journals);
+
+      fetch(`/api/sales/${saleId}/unpay`, {
+        method: 'POST',
+      }).catch(() => { });
     }
+  },
+
+  updateSaleLock(saleId: string, isLocked: boolean): void {
+    const sales = this.getSales();
+    const s = sales.find((x) => x.id === saleId);
+    if (s) {
+      s.is_invoice_locked = isLocked;
+      s.receipt_note_entered = !isLocked;
+      setStored('SALES', sales);
+      fetch(`/api/sales/${saleId}/lock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_invoice_locked: isLocked }),
+      }).catch(() => { });
+    }
+  },
+
+  updateSaleDetails(
+    saleId: string,
+    payload: {
+      items: Sale['items'];
+      subtotal_amount: number;
+      grand_total: number;
+      total_cogs: number;
+      customer_name?: string;
+      customer_phone?: string;
+      customer_address?: string;
+      due_date?: string;
+      notes?: string;
+    }
+  ): Sale | null {
+    const sales = this.getSales();
+    const idx = sales.findIndex((x) => x.id === saleId);
+    if (idx === -1) return null;
+    sales[idx] = {
+      ...sales[idx],
+      ...payload,
+    };
+    setStored('SALES', sales);
+    fetch(`/api/sales/${saleId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => { });
+    return sales[idx];
   },
 
   // DELIVERY ORDERS (Surat Jalan Pengiriman)
@@ -825,6 +994,11 @@ export const mockDatabaseService = {
     const dos = this.getDeliveryOrders();
     dos.unshift(newDO);
     setStored('DELIVERY_ORDERS', dos);
+    fetch('/api/delivery-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newDO),
+    }).catch(() => { });
     return newDO;
   },
 
@@ -837,6 +1011,7 @@ export const mockDatabaseService = {
     deliveryDate?: string;
     status?: 'PENDING' | 'SHIPPED' | 'DELIVERED';
     notes?: string;
+    returnNotes?: string;
     items?: {
       product_id: string;
       product_name: string;
@@ -862,6 +1037,7 @@ export const mockDatabaseService = {
       delivery_date: updateData.deliveryDate ?? existing.delivery_date,
       status: updateData.status ?? existing.status,
       notes: updateData.notes ?? existing.notes,
+      return_notes: updateData.returnNotes ?? existing.return_notes,
       items: updateData.items ?? existing.items,
       revision_count: (existing.revision_count || 0) + 1,
       revised_at: new Date().toISOString(),
@@ -869,6 +1045,11 @@ export const mockDatabaseService = {
 
     dos[index] = updated;
     setStored('DELIVERY_ORDERS', dos);
+    fetch('/api/delivery-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updated),
+    }).catch(() => { });
     return updated;
   },
 
@@ -878,6 +1059,11 @@ export const mockDatabaseService = {
     if (d) {
       d.status = status;
       setStored('DELIVERY_ORDERS', dos);
+      fetch('/api/delivery-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(d),
+      }).catch(() => { });
     }
   },
 
@@ -896,6 +1082,11 @@ export const mockDatabaseService = {
       delivered_by: deliveredBy,
     };
     setStored('DELIVERY_ORDERS', dos);
+    fetch(`/api/delivery-orders/${encodeURIComponent(doNumber)}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ photoUrl, deliveredBy }),
+    }).catch(() => { });
     return dos[index];
   },
 
@@ -923,6 +1114,11 @@ export const mockDatabaseService = {
       complaints: [newComplaint, ...existingComplaints],
     };
     setStored('DELIVERY_ORDERS', dos);
+    fetch(`/api/delivery-orders/${encodeURIComponent(doNumber)}/complaints`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newComplaint),
+    }).catch(() => { });
     return dos[index];
   },
 
@@ -970,6 +1166,11 @@ export const mockDatabaseService = {
 
     orders.unshift(newOrder);
     setStored('KITCHEN_ORDERS', orders);
+    fetch('/api/kitchen-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newOrder),
+    }).catch(() => { });
     return newOrder;
   },
 
@@ -979,10 +1180,39 @@ export const mockDatabaseService = {
     if (idx === -1) return null;
     orders[idx] = { ...orders[idx], ...patch };
     setStored('KITCHEN_ORDERS', orders);
+    fetch('/api/kitchen-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(orders[idx]),
+    }).catch(() => { });
     return orders[idx];
   },
 
   // ATTENDANCES (Bersih / Kosong di awal)
+  getPayrollDisbursementDay(): number {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_PREFIX + 'PAYROLL_DISBURSEMENT_DAY');
+      const day = Number(raw);
+      return day >= 1 && day <= 31 ? day : 25;
+    } catch {
+      return 25;
+    }
+  },
+
+  setPayrollDisbursementDay(day: number): void {
+    const safeDay = Math.min(31, Math.max(1, Math.round(day) || 25));
+    try {
+      localStorage.setItem(STORAGE_KEY_PREFIX + 'PAYROLL_DISBURSEMENT_DAY', String(safeDay));
+    } catch {
+      // Ignore
+    }
+    fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'payroll_disbursement_day', value: safeDay }),
+    }).catch(() => { });
+  },
+
   getAttendances(): Attendance[] {
     return getStored<Attendance[]>('ATTENDANCES', []);
   },
@@ -1016,6 +1246,19 @@ export const mockDatabaseService = {
 
     attendances.unshift(record);
     setStored('ATTENDANCES', attendances);
+    fetch('/api/attendances/clock-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: record.id,
+        user: params.user,
+        shift: params.shift,
+        photoUrl: params.photoUrl,
+        status: evaluation.status,
+        lateMinutes: evaluation.lateMinutes,
+        calculatedWage: evaluation.calculatedWage,
+      }),
+    }).catch(() => { });
     return record;
   },
 
@@ -1026,6 +1269,11 @@ export const mockDatabaseService = {
       item.clock_out_time = new Date().toTimeString().split(' ')[0];
       item.photo_out_url = photoOutUrl;
       setStored('ATTENDANCES', attendances);
+      fetch('/api/attendances/clock-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ attendanceId, photoOutUrl }),
+      }).catch(() => { });
     }
   },
 
@@ -1034,23 +1282,41 @@ export const mockDatabaseService = {
     return getStored<PayrollSlip[]>('PAYROLL_SLIPS', []);
   },
 
-  generateAndPayPayroll(currentPeriod: string, accountant: User): { count: number; totalPaid: number } {
+  submitPayrollForApproval(
+    currentPeriod: string,
+    options?: { targetUserId?: string; monthKey?: string }
+  ): { count: number; totalEstimated: number } {
     const attendances = this.getAttendances();
-    const unpaid = attendances.filter((a) => !a.is_paid);
-    if (unpaid.length === 0) return { count: 0, totalPaid: 0 };
+    const payrollSlips: PayrollSlip[] = this.getPayrollSlips();
+
+    // Kumpulkan attendance_id yang sudah masuk slip PENDING_OWNER / APPROVED_OWNER
+    const lockedAttendanceIds = new Set<string>();
+    for (const s of payrollSlips) {
+      if (s.approval_status !== 'RETURNED_TO_ACCOUNTANT') {
+        for (const aid of s.attendance_ids || []) {
+          lockedAttendanceIds.add(aid);
+        }
+      }
+    }
+
+    const eligible = attendances.filter((a) => {
+      if (a.is_paid || lockedAttendanceIds.has(a.id)) return false;
+      if (options?.targetUserId && a.user_id !== options.targetUserId) return false;
+      if (options?.monthKey && !String(a.date || '').startsWith(options.monthKey)) return false;
+      return true;
+    });
+    if (eligible.length === 0) return { count: 0, totalEstimated: 0 };
 
     const users = this.getUsers();
-    const payrollSlips: PayrollSlip[] = this.getPayrollSlips();
-    let totalPaid = 0;
-
     const byUser: Record<string, Attendance[]> = {};
-    for (const att of unpaid) {
+    for (const att of eligible) {
       if (!byUser[att.user_id]) byUser[att.user_id] = [];
       byUser[att.user_id].push(att);
     }
 
-    const payRef = `PAYROLL-${Date.now().toString().slice(-6)}`;
-    const date = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    let totalEstimated = 0;
+    const submittedSlips: PayrollSlip[] = [];
 
     for (const [userId, attList] of Object.entries(byUser)) {
       const user = users.find((u) => u.id === userId);
@@ -1062,33 +1328,109 @@ export const mockDatabaseService = {
       const lateDays = attList.filter((a) => a.status === 'LATE').length;
       const lateMinutes = attList.reduce((acc, curr) => acc + curr.late_minutes, 0);
 
-      const slip: PayrollSlip = {
-        id: `slip-${Date.now()}-${userId}`,
-        period: currentPeriod,
-        user_id: user.id,
-        user_name: user.name,
-        role: user.role,
-        total_days_worked: attList.length,
-        total_late_days: lateDays,
-        total_late_minutes: lateMinutes,
-        base_wages: baseWages,
-        deductions,
-        net_payout: netPayout,
-        payment_date: date,
-        attendance_ids: attList.map((a) => a.id),
-        approval_status: 'PENDING_OWNER',
-      };
-      payrollSlips.unshift(slip);
-      totalPaid += netPayout;
+      // Jika sebelumnya ada slip RETURNED_TO_ACCOUNTANT untuk user & periode ini, perbarui
+      const returnedIdx = payrollSlips.findIndex(
+        (s) =>
+          s.user_id === user.id &&
+          s.period === currentPeriod &&
+          s.approval_status === 'RETURNED_TO_ACCOUNTANT'
+      );
 
-      for (const a of attList) {
-        a.is_paid = true;
-        a.payroll_reference_id = slip.id;
+      if (returnedIdx !== -1) {
+        const updatedSlip: PayrollSlip = {
+          ...payrollSlips[returnedIdx],
+          total_days_worked: attList.length,
+          total_late_days: lateDays,
+          total_late_minutes: lateMinutes,
+          base_wages: baseWages,
+          deductions,
+          net_payout: netPayout,
+          payment_date: nowIso,
+          attendance_ids: attList.map((a) => a.id),
+          approval_status: 'PENDING_OWNER',
+        };
+        payrollSlips[returnedIdx] = updatedSlip;
+        submittedSlips.push(updatedSlip);
+      } else {
+        const slip: PayrollSlip = {
+          id: `slip-${Date.now()}-${userId}`,
+          period: currentPeriod,
+          user_id: user.id,
+          user_name: user.name,
+          role: user.role,
+          total_days_worked: attList.length,
+          total_late_days: lateDays,
+          total_late_minutes: lateMinutes,
+          base_wages: baseWages,
+          deductions,
+          net_payout: netPayout,
+          payment_date: nowIso,
+          attendance_ids: attList.map((a) => a.id),
+          approval_status: 'PENDING_OWNER',
+        };
+        payrollSlips.unshift(slip);
+        submittedSlips.push(slip);
+      }
+      totalEstimated += netPayout;
+    }
+
+    setStored('PAYROLL_SLIPS', payrollSlips);
+    for (const s of submittedSlips) {
+      fetch('/api/payroll-slips', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(s),
+      }).catch(() => { });
+    }
+
+    return { count: submittedSlips.length, totalEstimated };
+  },
+
+  generateAndPayPayroll(
+    currentPeriod: string,
+    accountant: User,
+    options?: { targetUserId?: string; monthKey?: string }
+  ): { count: number; totalPaid: number } {
+    const attendances = this.getAttendances();
+    const payrollSlips: PayrollSlip[] = this.getPayrollSlips();
+
+    const unpaidAttIds = new Set(attendances.filter((a) => !a.is_paid).map((a) => a.id));
+
+    // Hanya slip yang SUDAH DISETUJUI OWNER dan absensinya benar-benar ada & belum dibayar
+    const readySlips = payrollSlips.filter((s) => {
+      if (s.approval_status !== 'APPROVED_OWNER') return false;
+      if (options?.targetUserId && s.user_id !== options.targetUserId) return false;
+      if (options?.monthKey) {
+        const hasMonthAtt = (s.attendance_ids || []).some((aid) => {
+          const att = attendances.find((a) => a.id === aid);
+          return att && String(att.date || '').startsWith(options.monthKey!);
+        });
+        if (!hasMonthAtt && s.period !== currentPeriod) return false;
+      }
+      const hasUnpaid = (s.attendance_ids || []).some((aid) => unpaidAttIds.has(aid));
+      return hasUnpaid;
+    });
+
+    if (readySlips.length === 0) return { count: 0, totalPaid: 0 };
+
+    const payRef = `PAYROLL-${Date.now().toString().slice(-6)}`;
+    const date = new Date().toISOString();
+    let totalPaid = 0;
+    const processedAttIds: string[] = [];
+
+    for (const slip of readySlips) {
+      totalPaid += Number(slip.net_payout) || 0;
+      for (const aid of slip.attendance_ids || []) {
+        const att = attendances.find((a) => a.id === aid);
+        if (att && !att.is_paid) {
+          att.is_paid = true;
+          att.payroll_reference_id = slip.id;
+          processedAttIds.push(att.id);
+        }
       }
     }
 
     setStored('ATTENDANCES', attendances);
-    setStored('PAYROLL_SLIPS', payrollSlips);
 
     const journals: JournalEntry[] = [
       {
@@ -1101,7 +1443,7 @@ export const mockDatabaseService = {
         account_name: COA_MAP['5-102'],
         debit: totalPaid,
         credit: 0,
-        description: `Pembayaran Gaji Karyawan Periode ${currentPeriod} (${unpaid.length} Kehadiran)`,
+        description: `Pembayaran Gaji Karyawan Periode ${currentPeriod} (${processedAttIds.length} Kehadiran)`,
         status: 'APPROVED',
         created_by: accountant.id,
       },
@@ -1122,7 +1464,19 @@ export const mockDatabaseService = {
     ];
     this.addJournals(journals);
 
-    return { count: Object.keys(byUser).length, totalPaid };
+    fetch('/api/payroll/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attendanceIds: processedAttIds,
+        payRef,
+        totalPaid,
+        period: currentPeriod,
+        accountantId: accountant.id,
+      }),
+    }).catch(() => { });
+
+    return { count: readySlips.length, totalPaid };
   },
 
   updatePayrollSlipByOwner(
@@ -1151,6 +1505,11 @@ export const mockDatabaseService = {
       approved_at: new Date().toISOString(),
     };
     setStored('PAYROLL_SLIPS', slips);
+    fetch('/api/payroll-slips', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(slips[idx]),
+    }).catch(() => { });
     return slips[idx];
   },
 
@@ -1161,7 +1520,10 @@ export const mockDatabaseService = {
 
   addJournals(entries: JournalEntry[]): void {
     const list = this.getJournals();
-    list.unshift(...entries);
+    const existingIds = new Set(list.map((j) => j.id));
+    const uniqueNew = entries.filter((e) => !existingIds.has(e.id));
+    if (uniqueNew.length === 0) return;
+    list.unshift(...uniqueNew);
     setStored('JOURNALS', list);
   },
 
@@ -1171,6 +1533,8 @@ export const mockDatabaseService = {
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'STOCK_MOVEMENTS');
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'PURCHASES_EXPENSES');
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'SALES');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'DELIVERY_ORDERS');
+    localStorage.removeItem(STORAGE_KEY_PREFIX + 'KITCHEN_ORDERS');
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'ATTENDANCES');
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'PAYROLL_SLIPS');
     localStorage.removeItem(STORAGE_KEY_PREFIX + 'JOURNALS');
@@ -1185,7 +1549,7 @@ export const mockDatabaseService = {
         return false;
       }
 
-      const [dbUsers, dbProducts, dbTx, dbAtt, dbSales, dbJournals, dbMovements, dbDOs, dbKOs, dbSlips] = await Promise.all([
+      const [dbUsers, dbProducts, dbTx, dbAtt, dbSales, dbJournals, dbMovements, dbDOs, dbKOs, dbSlips, dbSettings] = await Promise.all([
         apiClient.getUsers(),
         apiClient.getProducts(),
         apiClient.getPurchasesAndExpenses(),
@@ -1196,6 +1560,7 @@ export const mockDatabaseService = {
         apiClient.getDeliveryOrders(),
         apiClient.getKitchenOrders(),
         apiClient.getPayrollSlips(),
+        apiClient.getSettings().catch(() => null),
       ]);
 
       if (Array.isArray(dbUsers)) setStored('USERS', dbUsers);
@@ -1208,6 +1573,13 @@ export const mockDatabaseService = {
       if (Array.isArray(dbDOs)) setStored('DELIVERY_ORDERS', dbDOs);
       if (Array.isArray(dbKOs)) setStored('KITCHEN_ORDERS', dbKOs);
       if (Array.isArray(dbSlips)) setStored('PAYROLL_SLIPS', dbSlips);
+      if (dbSettings && dbSettings.payroll_disbursement_day) {
+        try {
+          localStorage.setItem(STORAGE_KEY_PREFIX + 'PAYROLL_DISBURSEMENT_DAY', String(dbSettings.payroll_disbursement_day));
+        } catch {
+          // Ignore
+        }
+      }
       return true;
     } catch (err) {
       console.warn('Sync with MySQL server failed or server offline, using local state:', err);
