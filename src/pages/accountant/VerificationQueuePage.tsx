@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   CheckSquare,
   ShieldCheck,
@@ -41,6 +41,20 @@ export const VerificationQueuePage: React.FC<VerificationQueuePageProps> = ({ cu
   const [isAllQueueModalOpen, setIsAllQueueModalOpen] = useState(false);
   const [popupAlert, setPopupAlert] = useState<PopupAlertState | null>(null);
   const queueScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    mockDatabaseService.syncWithDatabase().then((ok) => {
+      if (ok) {
+        const fresh = mockDatabaseService.getPurchasesAndExpenses();
+        setTransactions(fresh);
+        setSelectedTxId((prev) =>
+          fresh.some((t) => t.id === prev)
+            ? prev
+            : fresh.find((t) => t.status === 'PENDING')?.id || fresh[0]?.id || ''
+        );
+      }
+    });
+  }, []);
 
   const filteredTransactions = transactions.filter((t) => {
     const matchesStatus = statusFilter === 'ALL' || t.status === statusFilter;

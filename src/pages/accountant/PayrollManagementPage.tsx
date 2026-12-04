@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { apiClient } from '../../services/apiClient';
 import {
   Wallet,
   CheckCircle2,
@@ -74,6 +76,42 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
     userName: string;
     rows: Attendance[];
   } | null>(null);
+  const [isPrintPayrollOpen, setIsPrintPayrollOpen] = useState(false);
+  const [usersList, setUsersList] = useState<User[]>(() => mockDatabaseService.getUsers());
+  const [previewComplaintPhoto, setPreviewComplaintPhoto] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    mockDatabaseService
+      .syncWithDatabase()
+      .then((ok) => {
+        if (!ok || !mounted) return;
+        setPurchases(getCreditPurchases());
+        setPaidPurchaseIds(getPaidPurchaseIds());
+        setAttendances(mockDatabaseService.getAttendances());
+        setPayrollSlips(mockDatabaseService.getPayrollSlips());
+        setSales(mockDatabaseService.getSales());
+        setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+        setUsersList(mockDatabaseService.getUsers());
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (isPrintPayrollOpen) {
+      apiClient
+        .getUsers()
+        .then((dbUsers) => {
+          if (Array.isArray(dbUsers) && dbUsers.length > 0) {
+            setUsersList(dbUsers);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isPrintPayrollOpen]);
   const disbursementDay = mockDatabaseService.getPayrollDisbursementDay();
 
   const formatMonthLabel = (ym: string) => {
@@ -134,9 +172,21 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
   })();
 
   const unpaidAttendances = attendances.filter((a) => !a.is_paid);
-  const totalUnpaidWages = unpaidAttendances.reduce((acc, curr) => acc + curr.calculated_wage, 0);
-
   const unpaidAttIds = new Set(unpaidAttendances.map((a) => a.id));
+  const unpaidSlipCoveredAttIds = new Set<string>();
+  const unpaidSlipsTotal = payrollSlips.reduce((sum, s) => {
+    const covered = (s.attendance_ids || []).filter((aid) => unpaidAttIds.has(aid));
+    if (covered.length > 0) {
+      covered.forEach((aid) => unpaidSlipCoveredAttIds.add(aid));
+      return sum + (Number(s.net_payout) || 0);
+    }
+    return sum;
+  }, 0);
+  const unsubmittedUnpaidTotal = unpaidAttendances
+    .filter((a) => !unpaidSlipCoveredAttIds.has(a.id))
+    .reduce((acc, curr) => acc + curr.calculated_wage, 0);
+  const totalUnpaidWages = unpaidSlipsTotal + unsubmittedUnpaidTotal;
+
   const approvedReadySlips = payrollSlips.filter(
     (s) =>
       s.approval_status === 'APPROVED_OWNER' &&
@@ -346,7 +396,7 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => setIsPrintPayrollOpen(true)}
                     className="px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -425,7 +475,19 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    monthlyGroups.map((g) => (
+                    monthlyGroups.map((g) => {
+                      const rowIds = new Set(g.rows.map((r) => r.id));
+                      const matchingSlip = payrollSlips.find(
+                        (s) =>
+                          s.user_id === g.userId &&
+                          (s.period === g.monthLabel ||
+                            (s.attendance_ids || []).some((aid) => rowIds.has(aid)))
+                      );
+                      const effectiveNetWage = matchingSlip ? matchingSlip.net_payout : g.totalNetWage;
+                      const hasOwnerAdjustment =
+                        Boolean(matchingSlip) && matchingSlip!.net_payout !== g.totalNetWage;
+
+                      return (
                       <tr key={g.key} className="hover:bg-white dark:hover:bg-zinc-900/40">
                         <td className="p-3 text-slate-600 font-sans font-semibold">{g.monthLabel}</td>
                         <td className="p-3 font-sans">
@@ -452,7 +514,12 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                           {g.totalLateMinutes > 0 ? `${g.totalLateMinutes} Menit` : '-'}
                         </td>
                         <td className="p-3 text-right font-black text-blue-600 dark:text-emerald-400">
-                          Rp {g.totalNetWage.toLocaleString('id-ID')}
+                          <div>Rp {effectiveNetWage.toLocaleString('id-ID')}</div>
+                          {hasOwnerAdjustment && (
+                            <div className="text-[9px] font-sans font-semibold text-amber-600">
+                              Revisi Owner
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 text-center">
                           {(() => {
@@ -463,13 +530,6 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                                 </span>
                               );
                             }
-                            const rowIds = new Set(g.rows.map((r) => r.id));
-                            const matchingSlip = payrollSlips.find(
-                              (s) =>
-                                s.user_id === g.userId &&
-                                (s.period === g.monthLabel ||
-                                  (s.attendance_ids || []).some((aid) => rowIds.has(aid)))
-                            );
                             if (matchingSlip?.approval_status === 'APPROVED_OWNER') {
                               return (
                                 <div className="inline-flex items-center gap-1.5">
@@ -528,7 +588,8 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                           })()}
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -809,6 +870,30 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
                         </span>
                       </div>
                       <p className="text-slate-600">{c.description}</p>
+                      <div className="text-[11px] text-slate-400">
+                        Dilaporkan oleh <strong className="text-slate-600">{c.reported_by}</strong> &bull;{' '}
+                        {new Date(c.reported_at).toLocaleString('id-ID')}
+                      </div>
+
+                      {c.photo_url && (
+                        <div className="pt-1">
+                          <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">Foto Bukti Returan:</div>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewComplaintPhoto(c.photo_url || null)}
+                            className="inline-block rounded-lg overflow-hidden border border-slate-300 hover:border-lime-500 cursor-pointer"
+                            title="Klik untuk perbesar foto returan"
+                          >
+                            <img src={c.photo_url} alt="Foto Returan" className="h-24 w-32 object-cover" />
+                          </button>
+                        </div>
+                      )}
+
+                      {c.status === 'OPEN' && c.resolution_note && (
+                        <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-800">
+                          <strong>Tindak Lanjut Admin:</strong> {c.resolution_note}
+                        </div>
+                      )}
 
                       {c.status === 'OPEN' ? (
                         resolvingComplaintId === c.id ? (
@@ -893,6 +978,36 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
               );
             })()}
           </div>
+
+          {previewComplaintPhoto &&
+            createPortal(
+              <div
+                className="fixed inset-0 z-120 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+                onClick={() => setPreviewComplaintPhoto(null)}
+              >
+                <div
+                  className="bg-white rounded-2xl p-4 max-w-2xl w-full shadow-2xl space-y-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-sm text-slate-900">Foto Bukti Returan Lapangan</h4>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewComplaintPhoto(null)}
+                      className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <img
+                    src={previewComplaintPhoto}
+                    alt="Foto Returan"
+                    className="w-full max-h-[70vh] object-contain rounded-xl border border-slate-200 bg-slate-50"
+                  />
+                </div>
+              </div>,
+              document.body
+            )}
 
           {/* 4. Rekap Margin Mark-Up per Dapur / Pengiriman */}
           <div className="rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-5 shadow-xs space-y-4">
@@ -1028,6 +1143,252 @@ export const PayrollManagementPage: React.FC<PayrollManagementPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Pratinjau & Cetak PDF Rekap Gaji A4 */}
+      {isPrintPayrollOpen &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const printableSlips =
+            monthFilter === 'ALL'
+              ? payrollSlips
+              : payrollSlips.filter((s) => s.period === formatMonthLabel(monthFilter));
+          const sumBase = printableSlips.reduce((acc, s) => acc + (Number(s.base_wages) || 0), 0);
+          const sumDed = printableSlips.reduce((acc, s) => acc + (Number(s.deductions) || 0), 0);
+          const sumNet = printableSlips.reduce((acc, s) => acc + (Number(s.net_payout) || 0), 0);
+          const periodTitle =
+            monthFilter === 'ALL' ? 'Semua Periode' : formatMonthLabel(monthFilter);
+
+          const accountantSigner =
+            usersList.find((u) => u.role === 'accountant') || currentUser;
+          const ownerSigner = usersList.find((u) => u.role === 'owner');
+
+          const printablePayrollSheet = (
+            <div className="text-slate-900 bg-white font-sans text-[11px] leading-relaxed space-y-5">
+              {/* Kop Perusahaan */}
+              <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/app-logo.svg"
+                    alt="Logo SCS"
+                    className="w-12 h-12 rounded-xl object-contain"
+                  />
+                  <div>
+                    <h1 className="text-base font-black tracking-tight text-slate-900">
+                      PT. SURYA CERAH SEMESTA
+                    </h1>
+                    <p className="text-[10px] text-slate-600">
+                      Jl. Pemuda No. 83, Kutabanjarnegara, Kec. Banjarnegara, Kab. Banjarnegara 53411
+                    </p>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-black uppercase tracking-wider text-slate-900">
+                    REKAPITULASI PENGGAJIAN KARYAWAN
+                  </div>
+                  <div className="text-[10px] text-slate-600 mt-0.5">
+                    Periode: <strong>{periodTitle}</strong>
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Dicetak: {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Ringkasan */}
+              <div className="grid grid-cols-4 gap-3">
+                <div className="p-2.5 rounded-lg border border-slate-300 bg-slate-50">
+                  <div className="text-[9px] font-bold uppercase text-slate-500">Jumlah Slip</div>
+                  <div className="text-sm font-black text-slate-900 mt-0.5">{printableSlips.length} Karyawan</div>
+                </div>
+                <div className="p-2.5 rounded-lg border border-slate-300 bg-slate-50">
+                  <div className="text-[9px] font-bold uppercase text-slate-500">Total Gaji Pokok</div>
+                  <div className="text-sm font-black font-mono text-slate-900 mt-0.5">
+                    Rp {sumBase.toLocaleString('id-ID')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg border border-slate-300 bg-slate-50">
+                  <div className="text-[9px] font-bold uppercase text-slate-500">Total Potongan</div>
+                  <div className="text-sm font-black font-mono text-rose-700 mt-0.5">
+                    - Rp {sumDed.toLocaleString('id-ID')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg border border-slate-900 bg-slate-900 text-white">
+                  <div className="text-[9px] font-bold uppercase text-slate-300">Total Take Home Pay</div>
+                  <div className="text-sm font-black font-mono mt-0.5">
+                    Rp {sumNet.toLocaleString('id-ID')}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tabel Rincian */}
+              <table className="w-full border-collapse border border-slate-300 text-[10px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-800 font-bold uppercase">
+                    <th className="border border-slate-300 p-2 text-center w-8">No</th>
+                    <th className="border border-slate-300 p-2 text-left">Nama &amp; Jabatan</th>
+                    <th className="border border-slate-300 p-2 text-left">Periode</th>
+                    <th className="border border-slate-300 p-2 text-center">Hadir</th>
+                    <th className="border border-slate-300 p-2 text-center">Telat</th>
+                    <th className="border border-slate-300 p-2 text-right">Gaji Pokok</th>
+                    <th className="border border-slate-300 p-2 text-right">Potongan</th>
+                    <th className="border border-slate-300 p-2 text-right">Gaji Bersih</th>
+                    <th className="border border-slate-300 p-2 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {printableSlips.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="border border-slate-300 p-4 text-center text-slate-500">
+                        Belum ada slip gaji untuk periode ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    printableSlips.map((s, idx) => (
+                      <tr key={s.id}>
+                        <td className="border border-slate-300 p-2 text-center">{idx + 1}</td>
+                        <td className="border border-slate-300 p-2">
+                          <div className="font-bold text-slate-900">{s.user_name}</div>
+                          <div className="text-[9px] uppercase text-slate-500">{s.role}</div>
+                        </td>
+                        <td className="border border-slate-300 p-2">{s.period}</td>
+                        <td className="border border-slate-300 p-2 text-center font-semibold">
+                          {s.total_days_worked} Hari
+                        </td>
+                        <td className="border border-slate-300 p-2 text-center">
+                          {s.total_late_minutes > 0 ? `${s.total_late_minutes} mnt` : '-'}
+                        </td>
+                        <td className="border border-slate-300 p-2 text-right font-mono">
+                          Rp {s.base_wages.toLocaleString('id-ID')}
+                        </td>
+                        <td className="border border-slate-300 p-2 text-right font-mono text-rose-700">
+                          {s.deductions > 0 ? `- Rp ${s.deductions.toLocaleString('id-ID')}` : '-'}
+                        </td>
+                        <td className="border border-slate-300 p-2 text-right font-mono font-bold text-slate-900">
+                          Rp {s.net_payout.toLocaleString('id-ID')}
+                        </td>
+                        <td className="border border-slate-300 p-2 text-center text-[9px] font-bold uppercase">
+                          {s.approval_status === 'APPROVED_OWNER'
+                            ? 'DISETUJUI'
+                            : s.approval_status === 'RETURNED_TO_ACCOUNTANT'
+                              ? 'REVISI'
+                              : 'MENUNGGU'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {printableSlips.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-100 font-bold">
+                      <td colSpan={5} className="border border-slate-300 p-2 text-right uppercase">
+                        Total Keseluruhan
+                      </td>
+                      <td className="border border-slate-300 p-2 text-right font-mono">
+                        Rp {sumBase.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border border-slate-300 p-2 text-right font-mono text-rose-700">
+                        - Rp {sumDed.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border border-slate-300 p-2 text-right font-mono text-slate-900">
+                        Rp {sumNet.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border border-slate-300 p-2" />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+
+              {/* Tanda Tangan */}
+              <div className="grid grid-cols-2 gap-8 pt-6 text-center text-[10px]">
+                <div className="flex flex-col items-center justify-between min-h-[135px]">
+                  <div className="text-slate-500">Dibuat Oleh (Bagian Keuangan / Akuntan),</div>
+                  <div className="h-20 flex items-center justify-center my-1">
+                    {accountantSigner?.signature_url && (
+                      <img
+                        src={accountantSigner.signature_url}
+                        alt={`TTD ${accountantSigner.name}`}
+                        className="max-h-20 max-w-[190px] object-contain mix-blend-multiply"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <div className="font-bold underline text-slate-900">
+                      {accountantSigner?.name || currentUser.name}
+                    </div>
+                    <div className="text-slate-500">Akuntan PT. Surya Cerah Semesta</div>
+                  </div>
+                </div>
+                <div className="flex flex-col items-center justify-between min-h-[135px]">
+                  <div>
+                    <div className="text-slate-500">
+                      Banjarnegara, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+                    </div>
+                    <div className="text-slate-500">Disetujui Oleh (Owner / Pimpinan),</div>
+                  </div>
+                  <div className="h-20 flex items-center justify-center my-1">
+                    {ownerSigner?.signature_url && (
+                      <img
+                        src={ownerSigner.signature_url}
+                        alt={`TTD ${ownerSigner.name}`}
+                        className="max-h-20 max-w-[190px] object-contain mix-blend-multiply"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <div className="font-bold underline text-slate-900">
+                      {ownerSigner?.name || 'Denny Yulloh'}
+                    </div>
+                    <div className="text-slate-500">Owner PT. Surya Cerah Semesta</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+
+          return createPortal(
+            <>
+              <div className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 print:hidden">
+                <div className="w-full max-w-4xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+                  <div className="shrink-0 p-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-lime-400 text-lime-950 font-black flex items-center justify-center text-xs shrink-0">
+                        PDF
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold">Pratinjau Cetak Rekap Gaji (A4)</div>
+                        <div className="text-[11px] text-slate-400">Periode: {periodTitle}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>Cetak / Simpan PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsPrintPayrollOpen(false)}
+                        className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100">
+                    <div className="a4-paper-preview bg-white border border-slate-300 shadow-sm p-6 sm:p-10 mx-auto max-w-[820px]">
+                      {printablePayrollSheet}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="print-sheet-portal">{printablePayrollSheet}</div>
+            </>,
+            document.body
+          );
+        })()}
     </div>
   );
 };

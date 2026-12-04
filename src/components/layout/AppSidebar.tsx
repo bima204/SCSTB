@@ -25,6 +25,7 @@ import { mockDatabaseService } from '../../services/mockDatabaseService';
 
 export type ActivePage =
   | 'admin-dashboard'
+  | 'distributor-dashboard'
   | 'cashier-dashboard'
   | 'accountant-dashboard'
   | 'executive-dashboard'
@@ -103,6 +104,12 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
     case 'distribusi':
       return [
         {
+          id: 'distributor-dashboard',
+          label: 'Dashboard Distribusi',
+          icon: LayoutDashboard,
+          roles: ['distribusi'],
+        },
+        {
           id: 'delivery-order-list',
           label: 'Surat Jalan Pengiriman (SJ)',
           icon: FileText,
@@ -119,6 +126,12 @@ export const getNavItemsForRole = (role: UserRole, user?: User | null): NavItemC
     case 'cashier':
       if (isDistributorUser(user)) {
         return [
+          {
+            id: 'distributor-dashboard',
+            label: 'Dashboard Distribusi',
+            icon: LayoutDashboard,
+            roles: ['admin', 'cashier'],
+          },
           {
             id: 'delivery-order-list',
             label: 'Surat Jalan Pengiriman (SJ)',

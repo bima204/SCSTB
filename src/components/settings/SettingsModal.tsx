@@ -10,6 +10,8 @@ import {
   Edit,
   ArrowRightLeft,
   ShieldCheck,
+  PenTool,
+  Upload,
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
@@ -29,22 +31,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onUserUpdated,
 }) => {
-  // Tabs: 'pin' (Ganti PIN), 'switch' (Owner Switch Account), 'admin-users' (Owner Only: Role & User Management)
-  const [activeTab, setActiveTab] = useState<'pin' | 'switch' | 'admin-users'>(
+  const [activeTab, setActiveTab] = useState<'pin' | 'signature' | 'switch' | 'admin-users'>(
     currentUser.role === 'owner' ? 'switch' : 'pin'
   );
 
-  // Users state
   const [allUsers, setAllUsers] = useState<User[]>(() => mockDatabaseService.getUsers());
+  const [signaturePreview, setSignaturePreview] = useState<string>(currentUser.signature_url || '');
 
   useEffect(() => {
     if (isOpen) {
       setAllUsers(mockDatabaseService.getUsers());
-      if (currentUser.role !== 'owner' && activeTab !== 'pin') {
+      setSignaturePreview(currentUser.signature_url || '');
+      if (currentUser.role !== 'owner' && activeTab !== 'pin' && activeTab !== 'signature') {
         setActiveTab('pin');
       }
     }
-  }, [isOpen, currentUser.role, activeTab]);
+  }, [isOpen, currentUser.role, currentUser.signature_url, activeTab]);
 
   // PIN Form State
   const [currentPin, setCurrentPin] = useState('');
@@ -64,11 +66,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [formPin, setFormPin] = useState('123456');
   const [formWage, setFormWage] = useState<number>(100000);
 
-  // Owner Inline Edit State (Nama, Email, PIN/Password)
+  // Owner Inline Edit State
   const [renamingUserId, setRenamingUserId] = useState<string | null>(null);
   const [renamedName, setRenamedName] = useState<string>('');
   const [renamedEmail, setRenamedEmail] = useState<string>('');
   const [renamedPin, setRenamedPin] = useState<string>('');
+
+  const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 420;
+        const maxH = 160;
+        const scale = Math.min(1, maxW / img.width, maxH / img.height);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          setSignaturePreview(canvas.toDataURL('image/png'));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveSignature = () => {
+    const updated = mockDatabaseService.updateUser(currentUser.id, {
+      signature_url: signaturePreview || undefined,
+    });
+    if (updated) {
+      setAllUsers(mockDatabaseService.getUsers());
+      onUserUpdated?.(updated);
+      setFeedback({
+        type: 'success',
+        message: signaturePreview
+          ? `Tanda tangan ${currentUser.name} berhasil disimpan ke MySQL dan otomatis dipakai di dokumen cetak.`
+          : `Tanda tangan ${currentUser.name} berhasil dihapus.`,
+      });
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -162,7 +206,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
 
     if (editingUserId) {
-      // Edit User
       const updatedUser = mockDatabaseService.updateUser(editingUserId, {
         name: formName,
         email: formEmail,
@@ -175,7 +218,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       setFeedback({ type: 'success', message: `Data ${formName} berhasil diperbarui.` });
     } else {
-      // Add User
       mockDatabaseService.addUser({
         name: formName,
         email: formEmail,
@@ -249,7 +291,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="px-5 pt-2.5 border-b border-slate-100 dark:border-zinc-800 flex gap-3 shrink-0 text-xs font-semibold">
+        <div className="px-5 pt-2.5 border-b border-slate-100 dark:border-zinc-800 flex gap-3 overflow-x-auto shrink-0 text-xs font-semibold">
           {currentUser.role === 'owner' && (
             <button
               type="button"
@@ -300,6 +342,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
             <span>Ganti PIN</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('signature');
+              setFeedback(null);
+            }}
+            className={`pb-2.5 px-2 border-b-2 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              activeTab === 'signature'
+                ? 'border-lime-500 text-slate-900 dark:text-zinc-100 font-bold'
+                : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-zinc-300'
+            }`}
+          >
+            <PenTool className="w-3.5 h-3.5 text-lime-600 dark:text-lime-400" />
+            <span>Tanda Tangan</span>
           </button>
         </div>
 
@@ -454,7 +512,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </div>
 
-              {/* Form Tambah/Ubah User */}
               {isAddingUser && (
                 <form
                   onSubmit={handleSaveUserByAdmin}
@@ -559,7 +616,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </form>
               )}
 
-              {/* Tabel Akun Pengguna — Ringkas & Muat Tanpa Terpotong */}
               <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -714,6 +770,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
             </form>
+          )}
+
+          {/* TAB 4: UPLOAD TANDA TANGAN DIGITAL */}
+          {activeTab === 'signature' && (
+            <div className="space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 space-y-3">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-zinc-100">
+                    Tanda Tangan Digital ({currentUser.name})
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Otomatis muncul bersama nama Anda di Invoice, Surat Jalan, dan Rekap Gaji PDF.
+                  </div>
+                </div>
+
+                <div className="h-32 rounded-xl border-2 border-dashed border-slate-300 dark:border-zinc-700 bg-white flex items-center justify-center p-3 overflow-hidden">
+                  {signaturePreview ? (
+                    <img
+                      src={signaturePreview}
+                      alt="Pratinjau Tanda Tangan"
+                      className="max-h-24 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-slate-400 text-[11px]">
+                      Belum ada tanda tangan yang diunggah
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-zinc-700 hover:opacity-90 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Pilih Gambar TTD (PNG/JPG)</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleSignatureUpload}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {signaturePreview && (
+                    <button
+                      type="button"
+                      onClick={() => setSignaturePreview('')}
+                      className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveSignature}
+                  className="px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
+                >
+                  Simpan TTD
+                </button>
+              </div>
+            </div>
           )}
         </div>
       </div>

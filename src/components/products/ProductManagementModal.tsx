@@ -30,6 +30,7 @@ export const ProductManagementModal: React.FC<ProductManagementModalProps> = ({
   onProductsChanged,
 }) => {
   const isReadOnly = currentUser.role === 'owner';
+  const canManageSellingPrice = currentUser.role === 'accountant' || currentUser.role === 'owner';
   const [products, setProducts] = useState<Product[]>(() => mockDatabaseService.getProducts());
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -115,7 +116,7 @@ export const ProductManagementModal: React.FC<ProductManagementModalProps> = ({
       setErrorMessage('SKU barang wajib diisi!');
       return;
     }
-    if (sellingPrice < costPrice) {
+    if (canManageSellingPrice && sellingPrice < costPrice) {
       if (!window.confirm('Harga jual lebih rendah daripada HPP (biaya beli). Tetap lanjutkan?')) {
         return;
       }
@@ -395,7 +396,7 @@ export const ProductManagementModal: React.FC<ProductManagementModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className={canManageSellingPrice ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       HPP / Biaya Beli (Rp)
@@ -406,17 +407,19 @@ export const ProductManagementModal: React.FC<ProductManagementModalProps> = ({
                       className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right focus:outline-none focus:border-slate-800"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Harga Jual Kasir (Rp) *
-                    </label>
-                    <RupiahInput
-                      required
-                      value={sellingPrice}
-                      onChange={setSellingPrice}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-800"
-                    />
-                  </div>
+                  {canManageSellingPrice && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Harga Jual Kasir (Rp) *
+                      </label>
+                      <RupiahInput
+                        required
+                        value={sellingPrice}
+                        onChange={setSellingPrice}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-mono text-right font-bold focus:outline-none focus:border-slate-800"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

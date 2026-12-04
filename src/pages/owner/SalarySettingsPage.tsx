@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { RupiahInput } from '../../components/common/RupiahInput';
 
 interface SalaryDraft {
   daily_wage: number;
@@ -79,8 +80,6 @@ export const SalarySettingsPage: React.FC = () => {
     );
   };
 
-  const dirtyCount = useMemo(() => users.filter(isRowDirty).length, [users, drafts]);
-
   const handleDraftChange = (userId: string, patch: Partial<SalaryDraft>) => {
     setDrafts((prev) => ({
       ...prev,
@@ -101,25 +100,6 @@ export const SalarySettingsPage: React.FC = () => {
     });
     setUsers(mockDatabaseService.getUsers());
     showNotice(`Penetapan gaji ${user.name} berhasil disimpan ke MySQL.`);
-  };
-
-  const handleSaveAllDirty = () => {
-    let updated = 0;
-    for (const u of users) {
-      if (isRowDirty(u)) {
-        const d = drafts[u.id];
-        mockDatabaseService.updateUser(u.id, {
-          daily_wage: Math.max(0, Number(d.daily_wage) || 0),
-          late_penalty_hourly: Math.max(0, Number(d.late_penalty_hourly) || 0),
-          shift_id: d.shift_id || 'shift-pagi',
-        });
-        updated++;
-      }
-    }
-    if (updated > 0) {
-      setUsers(mockDatabaseService.getUsers());
-      showNotice(`${updated} penetapan gaji karyawan berhasil disimpan ke MySQL.`);
-    }
   };
 
   const handleSaveDisbursementDay = () => {
@@ -158,17 +138,6 @@ export const SalarySettingsPage: React.FC = () => {
             Tetapkan tarif upah harian, denda keterlambatan per jam, shift kerja, dan tanggal pencairan gaji bulanan. Perubahan langsung tersinkron ke MySQL dan dipakai otomatis oleh Absensi & Akuntan.
           </p>
         </div>
-
-        {dirtyCount > 0 && (
-          <button
-            type="button"
-            onClick={handleSaveAllDirty}
-            className="px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-lime-400 text-white dark:text-lime-950 font-bold text-xs inline-flex items-center gap-2 shadow-sm hover:opacity-90 transition-opacity cursor-pointer shrink-0"
-          >
-            <Save className="w-4 h-4" />
-            <span>Simpan Semua ({dirtyCount} Perubahan)</span>
-          </button>
-        )}
       </div>
 
       {savedNotice && (
@@ -347,28 +316,18 @@ export const SalarySettingsPage: React.FC = () => {
                       </td>
 
                       <td className="p-3.5">
-                        <input
-                          type="number"
-                          min={0}
-                          step={5000}
+                        <RupiahInput
                           value={d.daily_wage}
-                          onChange={(e) =>
-                            handleDraftChange(u.id, { daily_wage: Number(e.target.value) })
-                          }
-                          className="w-36 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-mono font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-lime-400"
+                          onChange={(val) => handleDraftChange(u.id, { daily_wage: val })}
+                          className="w-36 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-mono font-bold tabular-nums text-right focus:outline-none focus:ring-2 focus:ring-lime-400"
                         />
                       </td>
 
                       <td className="p-3.5">
-                        <input
-                          type="number"
-                          min={0}
-                          step={5000}
+                        <RupiahInput
                           value={d.late_penalty_hourly}
-                          onChange={(e) =>
-                            handleDraftChange(u.id, { late_penalty_hourly: Number(e.target.value) })
-                          }
-                          className="w-32 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-mono font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-lime-400"
+                          onChange={(val) => handleDraftChange(u.id, { late_penalty_hourly: val })}
+                          className="w-32 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 font-mono font-bold tabular-nums text-right focus:outline-none focus:ring-2 focus:ring-lime-400"
                         />
                       </td>
 

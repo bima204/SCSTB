@@ -313,7 +313,7 @@ export const AttendanceKioskPage: React.FC<AttendanceKioskPageProps> = ({ curren
                       </div>
                     </div>
 
-                    {/* Bottom Status Wage & Payroll Reference */}
+                    {/* Bottom Rekap Upah & Keterlambatan */}
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                       <div>
                         <span className="text-[10px] text-slate-400 block">Upah Tercatat:</span>
@@ -321,15 +321,16 @@ export const AttendanceKioskPage: React.FC<AttendanceKioskPageProps> = ({ curren
                           Rp {a.calculated_wage.toLocaleString('id-ID')}
                         </span>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
-                          a.is_paid
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : 'bg-amber-100 text-amber-800 border border-amber-300'
-                        }`}
-                      >
-                        {a.is_paid ? 'Tergaji (Lunas)' : 'Menunggu Payroll'}
-                      </span>
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block">Keterlambatan:</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            a.late_minutes > 0 ? 'text-rose-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          {a.late_minutes > 0 ? `${a.late_minutes} Menit` : '0 Menit'}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );

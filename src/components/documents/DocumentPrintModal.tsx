@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
-import { Sale, DeliveryOrder } from '../../types/accounting';
+import { Sale, DeliveryOrder, User } from '../../types/accounting';
+import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { apiClient } from '../../services/apiClient';
 import { PrintableInvoice, PrintableDeliveryOrder } from './PrintableTemplates';
 
 interface DocumentPrintModalProps {
@@ -17,15 +19,28 @@ export const DocumentPrintModal: React.FC<DocumentPrintModalProps> = ({
   deliveryOrder,
   onClose,
 }) => {
+  const [users, setUsers] = useState<User[]>(() => mockDatabaseService.getUsers());
+
+  useEffect(() => {
+    apiClient
+      .getUsers()
+      .then((dbUsers) => {
+        if (Array.isArray(dbUsers) && dbUsers.length > 0) {
+          setUsers(dbUsers);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const handlePrint = () => {
     window.print();
   };
 
   const printableDocument = (
     <>
-      {type === 'INVOICE' && sale && <PrintableInvoice sale={sale} />}
+      {type === 'INVOICE' && sale && <PrintableInvoice sale={sale} users={users} />}
       {type === 'DELIVERY_ORDER' && deliveryOrder && (
-        <PrintableDeliveryOrder deliveryOrder={deliveryOrder} />
+        <PrintableDeliveryOrder deliveryOrder={deliveryOrder} users={users} />
       )}
     </>
   );

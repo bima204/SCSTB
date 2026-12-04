@@ -18,6 +18,101 @@ import {
 } from 'lucide-react';
 import { Product, User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
+import { apiClient } from '../../services/apiClient';
+
+const exportStockPDF = async (filteredProducts: Product[]) => {
+  const win = window.open('', '_blank', 'width=920,height=720');
+  if (!win) {
+    window.print();
+    return;
+  }
+
+  let users = mockDatabaseService.getUsers();
+  try {
+    const dbUsers = await apiClient.getUsers();
+    if (Array.isArray(dbUsers) && dbUsers.length > 0) users = dbUsers;
+  } catch {
+    // fallback to local cache
+  }
+
+  const adminUser =
+    users.find((u) => u.role === 'admin' && u.id !== 'usr-admin-2') ||
+    users.find((u) => u.role === 'admin');
+  const accountantUser = users.find((u) => u.role === 'accountant');
+
+  const today = new Date().toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const rowsHtml = filteredProducts
+    .map(
+      (p, idx) => `
+      <tr>
+        <td style="text-align:center">${idx + 1}</td>
+        <td style="font-family:monospace;white-space:nowrap">${p.sku}</td>
+        <td><strong>${p.name}</strong></td>
+        <td style="text-align:center">${p.category}</td>
+        <td style="text-align:center">${p.unit}</td>
+        <td style="text-align:right;font-family:monospace;white-space:nowrap">Rp ${p.cost_price.toLocaleString('id-ID')}</td>
+        <td style="text-align:center;font-weight:bold">${p.current_stock}</td>
+        <td style="text-align:center">______</td>
+        <td></td>
+      </tr>`
+    )
+    .join('');
+
+  const renderSigBox = (roleTitle: string, user?: User, fallbackName?: string) => {
+    const sigImg = user?.signature_url
+      ? `<img src="${user.signature_url}" alt="TTD ${user.name}" style="max-height:76px;max-width:190px;object-fit:contain;margin:4px auto;display:block;" />`
+      : `<div style="height:76px;"></div>`;
+    return `
+      <div style="text-align:center;">
+        <div style="margin-bottom:4px;">${roleTitle},</div>
+        ${sigImg}
+        <span class="line">${user?.name || fallbackName || roleTitle}</span>
+      </div>`;
+  };
+
+  win.document.write(`<!doctype html><html><head><title>Data Stok Gudang - SCS Banjarnegara</title>
+    <style>
+      @page { size: A4 portrait; margin: 12mm 12mm; }
+      * { box-sizing: border-box; }
+      body { font-family: 'Poppins', system-ui, sans-serif; color: #000; background: #fff; font-size: 10px; margin: 0; padding: 0; }
+      .head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; gap: 12px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 8px; table-layout: auto; }
+      th, td { border: 1px solid #000; padding: 5px 6px; word-break: break-word; }
+      th { background: #f3f3f3; text-transform: uppercase; font-size: 9px; text-align: center; }
+      .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 32px; text-align: center; }
+      .line { border-top: 1px solid #000; display: inline-block; min-width: 170px; padding-top: 4px; font-weight: bold; }
+    </style></head><body>
+    <div class="head">
+      <div>
+        <strong style="font-size:14px;letter-spacing:0.3px;">PT. SURYA CERAH SEMESTA &bull; SCS BANJARNEGARA</strong><br/>
+        <span>Laporan Data Stok Barang (Cross-Check Fisik)</span>
+      </div>
+      <div style="text-align:right;white-space:nowrap;">
+        Tanggal: <strong>${today}</strong><br/>
+        Total SKU: <strong>${filteredProducts.length}</strong>
+      </div>
+    </div>
+    <table>
+      <thead><tr>
+        <th style="width:26px">No</th><th>SKU</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
+        <th>HPP</th><th>Stok Sistem</th><th>Stok Fisik</th><th>Catatan Selisih</th>
+      </tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <div class="signs">
+      ${renderSigBox('Admin Gudang', adminUser, 'Diki')}
+      ${renderSigBox('Pemeriksa / Akuntan', accountantUser, 'Karina')}
+    </div>
+    </body></html>`);
+  win.document.close();
+  win.focus();
+  setTimeout(() => win.print(), 250);
+};
 import { RupiahInput } from '../../components/common/RupiahInput';
 import { PopupAlertModal } from '../../components/common/PopupAlertModal';
 
@@ -198,59 +293,7 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
   };
 
   const handleExportStockPDF = () => {
-    const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) {
-      window.print();
-      return;
-    }
-    const today = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
-    const rowsHtml = filteredProducts
-      .map(
-        (p, idx) => `
-      <tr>
-        <td style="text-align:center">${idx + 1}</td>
-        <td style="font-family:monospace">${p.sku}</td>
-        <td><strong>${p.name}</strong></td>
-        <td style="text-align:center">${p.category}</td>
-        <td style="text-align:center">${p.unit}</td>
-        <td style="text-align:right;font-family:monospace">Rp ${p.cost_price.toLocaleString('id-ID')}</td>
-        <td style="text-align:center;font-weight:bold">${p.current_stock}</td>
-        <td style="text-align:center">________</td>
-        <td></td>
-      </tr>`
-      )
-      .join('');
-
-    win.document.write(`<!doctype html><html><head><title>Data Stok Gudang - SCS Banjarnegara</title>
-      <style>
-        @page { size: A4 portrait; margin: 12mm 14mm; }
-        body { font-family: system-ui, sans-serif; color: #000; background: #fff; font-size: 11px; margin: 0; }
-        .head { display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-        th, td { border: 1px solid #000; padding: 6px 8px; }
-        th { background: #f3f3f3; text-transform: uppercase; font-size: 10px; }
-        .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 36px; text-align: center; }
-        .line { margin-top: 56px; border-top: 1px solid #000; display: inline-block; min-width: 160px; padding-top: 4px; font-weight: bold; }
-      </style></head><body>
-      <div class="head">
-        <div><strong style="font-size:15px">SCS BANJARNEGARA</strong><br/>Laporan Data Stok Barang (Cross-Check Fisik)</div>
-        <div style="text-align:right">Tanggal: ${today}<br/>Total SKU: ${filteredProducts.length}</div>
-      </div>
-      <table>
-        <thead><tr>
-          <th style="width:28px">No</th><th>SKU</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
-          <th>HPP</th><th>Stok Sistem</th><th>Stok Fisik</th><th>Catatan Selisih</th>
-        </tr></thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-      <div class="signs">
-        <div>Admin Gudang,<br/><span class="line">Admin Gudang</span></div>
-        <div>Pemeriksa / Akuntan,<br/><span class="line">Pemeriksa</span></div>
-      </div>
-      </body></html>`);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 250);
+    exportStockPDF(filteredProducts);
   };
 
   return (
@@ -460,59 +503,7 @@ export const ProductsManagementPage: React.FC<ProductsManagementPageProps> = ({ 
   };
 
   const handleExportStockPDF = () => {
-    const win = window.open('', '_blank', 'width=900,height=700');
-    if (!win) {
-      window.print();
-      return;
-    }
-    const today = new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
-    const rowsHtml = filteredProducts
-      .map(
-        (p, idx) => `
-      <tr>
-        <td style="text-align:center">${idx + 1}</td>
-        <td style="font-family:monospace">${p.sku}</td>
-        <td><strong>${p.name}</strong></td>
-        <td style="text-align:center">${p.category}</td>
-        <td style="text-align:center">${p.unit}</td>
-        <td style="text-align:right;font-family:monospace">Rp ${p.cost_price.toLocaleString('id-ID')}</td>
-        <td style="text-align:center;font-weight:bold">${p.current_stock}</td>
-        <td style="text-align:center">________</td>
-        <td></td>
-      </tr>`
-      )
-      .join('');
-
-    win.document.write(`<!doctype html><html><head><title>Data Stok Gudang - SCS Banjarnegara</title>
-      <style>
-        @page { size: A4 portrait; margin: 12mm 14mm; }
-        body { font-family: system-ui, sans-serif; color: #000; background: #fff; font-size: 11px; margin: 0; }
-        .head { display: flex; justify-content: space-between; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-        th, td { border: 1px solid #000; padding: 6px 8px; }
-        th { background: #f3f3f3; text-transform: uppercase; font-size: 10px; }
-        .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 36px; text-align: center; }
-        .line { margin-top: 56px; border-top: 1px solid #000; display: inline-block; min-width: 160px; padding-top: 4px; font-weight: bold; }
-      </style></head><body>
-      <div class="head">
-        <div><strong style="font-size:15px">SCS BANJARNEGARA</strong><br/>Laporan Data Stok Barang (Cross-Check Fisik)</div>
-        <div style="text-align:right">Tanggal: ${today}<br/>Total SKU: ${filteredProducts.length}</div>
-      </div>
-      <table>
-        <thead><tr>
-          <th style="width:28px">No</th><th>SKU</th><th>Nama Barang</th><th>Kategori</th><th>Satuan</th>
-          <th>HPP</th><th>Stok Sistem</th><th>Stok Fisik</th><th>Catatan Selisih</th>
-        </tr></thead>
-        <tbody>${rowsHtml}</tbody>
-      </table>
-      <div class="signs">
-        <div>Admin Gudang,<br/><span class="line">Admin Gudang</span></div>
-        <div>Pemeriksa / Akuntan,<br/><span class="line">Pemeriksa</span></div>
-      </div>
-      </body></html>`);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 250);
+    exportStockPDF(filteredProducts);
   };
 
   return (

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Receipt, ArrowRight, CheckCircle2, AlertTriangle, ShieldCheck, Filter, Search, FileText } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Receipt, ArrowRight, CheckCircle2, AlertTriangle, ShieldCheck, Filter, Search, FileText, Eye, X } from 'lucide-react';
 import { User, PaymentMethod, PurchaseAndExpense } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 import { RealtimeCameraCapture } from '../../components/camera/RealtimeCameraCapture';
@@ -19,6 +19,19 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
   const [expenses, setExpenses] = useState<PurchaseAndExpense[]>(() =>
     mockDatabaseService.getPurchasesAndExpenses().filter((p) => p.transaction_type === 'EXPENSE')
   );
+  const [previewPhotoTx, setPreviewPhotoTx] = useState<PurchaseAndExpense | null>(null);
+
+  useEffect(() => {
+    mockDatabaseService.syncWithDatabase().then((ok) => {
+      if (ok) {
+        setExpenses(
+          mockDatabaseService.getPurchasesAndExpenses().filter((p) => p.transaction_type === 'EXPENSE')
+        );
+      }
+    });
+  }, []);
+
+  const canAutoApprove = currentUser.role === 'accountant' || currentUser.role === 'owner';
 
   const [invoiceNumber, setInvoiceNumber] = useState(`EXP-${Date.now().toString().slice(-6)}`);
   const [category, setCategory] = useState('Plastik & Kemasan');
@@ -63,11 +76,18 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
         notes,
         created_by: currentUser.id,
         creator_name: currentUser.name,
+        autoApprove: canAutoApprove,
       });
+
+      setExpenses(
+        mockDatabaseService.getPurchasesAndExpenses().filter((p) => p.transaction_type === 'EXPENSE')
+      );
 
       setNotification({
         type: 'success',
-        message: `Pengeluaran kas kecil ${invoiceNumber} berhasil dicatat! Jurnal PENDING diteruskan ke Antrean Verifikasi Akuntan.`,
+        message: canAutoApprove
+          ? `Pengeluaran kas kecil ${invoiceNumber} berhasil disimpan & langsung APPROVED ke MySQL! Bukti foto tersimpan di Riwayat Kas Keluar & dapat dilihat Owner.`
+          : `Pengeluaran kas kecil ${invoiceNumber} berhasil dicatat! Jurnal PENDING diteruskan ke Antrean Verifikasi Akuntan.`,
       });
 
       setInvoiceNumber(`EXP-${Date.now().toString().slice(-6)}`);
@@ -234,7 +254,7 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
               type="submit"
               className="w-full py-3 px-4 rounded-xl font-semibold text-xs bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 text-white flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer"
             >
-              <span>Simpan &amp; Ajukan ke Verifikator</span>
+              <span>{canAutoApprove ? 'Simpan Kas Keluar (Auto-Approve)' : 'Simpan & Ajukan ke Verifikator'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           )}
@@ -286,6 +306,7 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
                   <th className="p-3 text-right">Nominal (Rp)</th>
                   <th className="p-3">Petugas</th>
                   <th className="p-3">Keterangan</th>
+                  <th className="p-3 text-center">Bukti Nota</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -322,11 +343,57 @@ export const QuickExpensePage: React.FC<QuickExpensePageProps> = ({ currentUser 
                         </td>
                         <td className="p-3 text-slate-600">{exp.creator_name || 'Kasir'}</td>
                         <td className="p-3 text-slate-500 max-w-xs truncate">{exp.notes || '-'}</td>
+                        <td className="p-3 text-center">
+                          {exp.receipt_image_url ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewPhotoTx(exp)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Lihat Nota</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">-</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pratinjau Foto Nota (Bisa Dilihat Akuntan & Owner) */}
+      {previewPhotoTx && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                  Bukti Foto Nota: {previewPhotoTx.invoice_number}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  {previewPhotoTx.expense_category} &bull; Rp {previewPhotoTx.total_amount.toLocaleString('id-ID')} &bull; Petugas: {previewPhotoTx.creator_name || '-'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPhotoTx(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-50 dark:bg-zinc-950 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={previewPhotoTx.receipt_image_url}
+                alt={`Bukti ${previewPhotoTx.invoice_number}`}
+                className="max-w-full max-h-[60vh] rounded-xl border border-slate-200 dark:border-zinc-800 object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sale, DeliveryOrder } from '../../types/accounting';
+import { Sale, DeliveryOrder, User } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
 
 const formatTanggalSlash = (dateStr?: string): string => {
@@ -28,12 +28,13 @@ const formatNumberID = (amount: number): string =>
 
 interface PrintableInvoiceProps {
   sale: Sale;
+  users?: User[];
 }
 
 /**
  * Template Invoice resmi PT. SURYA CERAH SEMESTA sesuai dokumen acuan PDF.
  */
-export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
+export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale, users: usersProp }) => {
   const isPaid =
     sale.payment_status === 'PAID' ||
     (sale.payment_status !== 'UNPAID' &&
@@ -42,8 +43,9 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
 
   const products = mockDatabaseService.getProducts();
   const unitMap = new Map(products.map((p) => [p.id, p.unit]));
-  const accountantName =
-    mockDatabaseService.getUsers().find((u) => u.role === 'accountant')?.name || 'Karina';
+  const users = usersProp && usersProp.length > 0 ? usersProp : mockDatabaseService.getUsers();
+  const accountantUser = users.find((u) => u.role === 'accountant');
+  const accountantName = accountantUser?.name || 'Karina';
 
   const customerName = sale.customer_name || 'Pelanggan Umum';
   const orderRef =
@@ -52,6 +54,16 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
       ? sale.notes.match(/PO[-/\w]+/i)?.[0]
       : '') ||
     '-';
+
+  const kitchenOrders = mockDatabaseService.getKitchenOrders();
+  const linkedKo = kitchenOrders.find(
+    (ko) => ko.linked_invoice_number === sale.receipt_number
+  );
+  const koDateMap = new Map(
+    (linkedKo?.items || [])
+      .filter((it) => it.delivery_date)
+      .map((it) => [it.product_id, it.delivery_date!])
+  );
 
   return (
     <div
@@ -136,7 +148,9 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
             </td>
             <td className="border-y border-slate-400 px-1 py-1 text-center">:</td>
             <td className="border border-l-0 border-slate-400 px-2 py-1 text-black">
-              {formatTanggalSlash(sale.created_at)}
+              {koDateMap.size > 1
+                ? `${new Set(koDateMap.values()).size} Jadwal Kirim`
+                : formatTanggalSlash(linkedKo?.delivery_target_date || sale.created_at)}
             </td>
           </tr>
           <tr>
@@ -168,15 +182,22 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
             <tr className="border-b border-black text-black font-normal">
               <th className="border-r border-black py-1 px-2 text-center w-9 font-normal">No</th>
               <th className="border-r border-black py-1 px-2.5 text-center font-normal">Nama Barang</th>
-              <th className="border-r border-black py-1 px-2 text-center w-16 font-normal">Jumlah</th>
-              <th className="border-r border-black py-1 px-2 text-center w-20 font-normal">Satuan</th>
+              <th className="border-r border-black py-1 px-2 text-center w-24 font-normal">Tgl Kirim</th>
+              <th className="border-r border-black py-1 px-2 text-center w-14 font-normal">Jumlah</th>
+              <th className="border-r border-black py-1 px-2 text-center w-18 font-normal">Satuan</th>
               <th className="border-r border-black py-1 px-2.5 text-center w-28 font-normal">Harga Satuan</th>
-              <th className="py-1 px-2.5 text-center w-36 font-normal">Subtotal</th>
+              <th className="py-1 px-2.5 text-center w-32 font-normal">Subtotal</th>
             </tr>
           </thead>
           <tbody>
             {sale.items.map((item, idx) => {
               const unit = (item as any).unit || unitMap.get(item.product_id) || 'pcs';
+              const itemShipDate =
+                linkedKo?.items[idx]?.product_id === item.product_id && linkedKo?.items[idx]?.delivery_date
+                  ? linkedKo.items[idx].delivery_date
+                  : koDateMap.get(item.product_id) ||
+                    linkedKo?.delivery_target_date ||
+                    sale.created_at;
               return (
                 <tr key={item.id || idx} className="border-b border-black">
                   <td className="border-r border-black py-1 px-2 text-center">
@@ -184,6 +205,9 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
                   </td>
                   <td className="border-r border-black py-1 px-2.5 text-left">
                     {item.product_name}
+                  </td>
+                  <td className="border-r border-black py-1 px-2 text-center tabular-nums">
+                    {formatTanggalSlash(itemShipDate)}
                   </td>
                   <td className="border-r border-black py-1 px-2 text-center tabular-nums">
                     {item.quantity}
@@ -207,7 +231,7 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
               );
             })}
             <tr className="border-t border-black font-bold">
-              <td colSpan={5} className="border-r border-black py-1.5 px-2 text-center tracking-wide">
+              <td colSpan={6} className="border-r border-black py-1.5 px-2 text-center tracking-wide">
                 TOTAL
               </td>
               <td className="py-1.5 px-2.5 tabular-nums">
@@ -247,11 +271,20 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
               <p>NPWP 20.870.347.0-529.000</p>
             </td>
             <td className="border border-slate-400 py-3 px-2 text-center align-middle">
-              <img
-                src="/cap.png"
-                alt="Cap PT. Surya Cerah Semesta"
-                className="h-16 w-auto mx-auto object-contain"
-              />
+              <div className="relative inline-flex items-center justify-center min-h-[82px] min-w-[180px]">
+                <img
+                  src="/cap.png"
+                  alt="Cap PT. Surya Cerah Semesta"
+                  className="h-16 w-auto object-contain opacity-80"
+                />
+                {accountantUser?.signature_url && (
+                  <img
+                    src={accountantUser.signature_url}
+                    alt={`TTD ${accountantName}`}
+                    className="absolute inset-0 m-auto h-20 max-w-[185px] object-contain mix-blend-multiply pointer-events-none"
+                  />
+                )}
+              </div>
             </td>
           </tr>
           <tr>
@@ -268,6 +301,7 @@ export const PrintableInvoice: React.FC<PrintableInvoiceProps> = ({ sale }) => {
 
 interface PrintableDeliveryOrderProps {
   deliveryOrder: DeliveryOrder;
+  users?: User[];
 }
 
 /**
@@ -275,9 +309,72 @@ interface PrintableDeliveryOrderProps {
  */
 export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
   deliveryOrder,
+  users: usersProp,
 }) => {
+  const users = usersProp && usersProp.length > 0 ? usersProp : mockDatabaseService.getUsers();
+  const adminUser =
+    users.find((u) => u.role === 'admin' && u.id !== 'usr-admin-2') ||
+    users.find((u) => u.role === 'admin');
+  const driverUser = users.find(
+    (u) =>
+      u.role === 'distribusi' ||
+      (deliveryOrder.driver_name &&
+        deliveryOrder.driver_name.toLowerCase().includes(u.name.toLowerCase()))
+  );
+  const adminName = adminUser?.name || 'Diki';
+  const driverDisplayName = deliveryOrder.driver_name || driverUser?.name || '';
+
+  // Kelompokkan item per tanggal pengiriman (jika berasal dari PO Dapur multi-tanggal atau item memiliki delivery_date)
+  const linkedKo = mockDatabaseService
+    .getKitchenOrders()
+    .find(
+      (ko) =>
+        (deliveryOrder.sale_receipt_number &&
+          deliveryOrder.sale_receipt_number !== '-' &&
+          ko.linked_invoice_number === deliveryOrder.sale_receipt_number) ||
+        (ko.linked_do_number && ko.linked_do_number.includes(deliveryOrder.do_number)) ||
+        (deliveryOrder.notes && deliveryOrder.notes.includes(ko.order_number))
+    );
+  const koItemDateMap = new Map(
+    (linkedKo?.items || [])
+      .filter((it) => it.delivery_date)
+      .map((it) => [it.product_id, it.delivery_date!])
+  );
+
+  const pagesMap = new Map<string, DeliveryOrder['items']>();
+  deliveryOrder.items.forEach((it, idx) => {
+    const koDateByIndex =
+      linkedKo?.items[idx]?.product_id === it.product_id
+        ? linkedKo.items[idx].delivery_date
+        : undefined;
+    const dKey =
+      it.delivery_date ||
+      koDateByIndex ||
+      (deliveryOrder.items.length === (linkedKo?.items.length || 0)
+        ? koItemDateMap.get(it.product_id)
+        : undefined) ||
+      deliveryOrder.delivery_date ||
+      '';
+    const arr = pagesMap.get(dKey) || [];
+    arr.push({ ...it, delivery_date: dKey || undefined });
+    pagesMap.set(dKey, arr);
+  });
+  const deliveryPages = Array.from(pagesMap.entries()).sort(([a], [b]) => a.localeCompare(b));
+  const effectivePages =
+    deliveryPages.length > 0 ? deliveryPages : [[deliveryOrder.delivery_date || '', deliveryOrder.items] as const];
+
   return (
-    <div className="bg-white text-black font-sans text-[11px] leading-snug space-y-4 max-w-[760px] mx-auto">
+    <div className="space-y-8 print:space-y-0">
+      {effectivePages.map(([pageDate, pageItems], pageIdx) => {
+        const isLastPage = pageIdx === effectivePages.length - 1;
+        return (
+          <div
+            key={pageDate || pageIdx}
+            className={`bg-white text-black font-sans text-[11px] leading-snug space-y-4 max-w-[760px] mx-auto ${
+              !isLastPage ? 'pb-8 border-b-2 border-dashed border-slate-300 print:pb-0 print:border-b-0' : ''
+            }`}
+            style={!isLastPage ? { pageBreakAfter: 'always', breakAfter: 'page' } : undefined}
+          >
       {/* Header Kop */}
       <header className="flex items-start justify-between gap-4 pb-1">
         <div className="flex items-start gap-3">
@@ -308,6 +405,11 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
             <br />
             BARANG
           </h1>
+          {effectivePages.length > 1 && (
+            <p className="text-[10px] font-semibold text-slate-600 mt-1">
+              Lembar {pageIdx + 1} dari {effectivePages.length}
+            </p>
+          )}
         </div>
       </header>
 
@@ -319,7 +421,9 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
               NO
             </td>
             <td className="w-[33%] border border-slate-300 px-2.5 py-1.5 font-bold text-black">
-              {deliveryOrder.do_number}
+              {effectivePages.length > 1
+                ? `${deliveryOrder.do_number}-${pageIdx + 1}`
+                : deliveryOrder.do_number}
             </td>
             <td className="w-[14%] bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
               TUJUAN
@@ -347,7 +451,7 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
               TOTAL ITEM
             </td>
             <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
-              {deliveryOrder.items.length}
+              {pageItems.length}
             </td>
             <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
               DRIVER
@@ -357,8 +461,12 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
             </td>
           </tr>
           <tr>
-            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5"></td>
-            <td className="border border-slate-300 px-2.5 py-1.5"></td>
+            <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
+              TGL KIRIM
+            </td>
+            <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-black">
+              {formatTanggalIndonesia(pageDate || deliveryOrder.delivery_date)}
+            </td>
             <td className="bg-slate-50 border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-700 uppercase">
               NO HP
             </td>
@@ -398,13 +506,18 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
           </tr>
         </thead>
         <tbody>
-          {deliveryOrder.items.map((item, idx) => (
-            <tr key={item.product_id || idx} className="border-b border-slate-300">
+          {pageItems.map((item, idx) => (
+            <tr key={`${item.product_id || idx}-${pageIdx}`} className="border-b border-slate-300">
               <td className="border border-slate-300 py-1.5 px-2 text-center font-bold text-slate-800">
                 {idx + 1}
               </td>
               <td className="border border-slate-300 py-1.5 px-2.5 text-left text-black">
-                {item.product_name}
+                <span>{item.product_name}</span>
+                {(item.delivery_date || pageDate) && (
+                  <span className="ml-2 text-[10px] text-slate-500">
+                    (Tgl Kirim: {formatTanggalSlash(item.delivery_date || pageDate)})
+                  </span>
+                )}
               </td>
               <td className="border border-slate-300 py-1.5 px-2 text-right font-bold tabular-nums text-black">
                 {item.quantity}
@@ -438,7 +551,7 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
       {/* Tanggal & Tabel Tanda Tangan 3 Kolom + Cap */}
       <div className="space-y-1.5 pt-2 break-inside-avoid print:break-inside-avoid">
         <p className="text-right font-bold text-[11px] text-black">
-          Banjarnegara, {formatTanggalIndonesia(deliveryOrder.delivery_date)}
+          Banjarnegara, {formatTanggalIndonesia(pageDate || deliveryOrder.delivery_date)}
         </p>
         <table className="w-full border-collapse border border-slate-400 text-[11px]">
           <thead>
@@ -456,21 +569,37 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
           </thead>
           <tbody>
             <tr>
-              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
-                <img
-                  src="/cap.png"
-                  alt="Cap PT. Surya Cerah Semesta"
-                  className="h-12 w-auto mx-auto mb-2 object-contain"
-                />
-                <p className="font-bold underline text-black">Diki</p>
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-32">
+                <div className="relative inline-flex items-center justify-center min-h-[76px] min-w-[170px] mb-1.5">
+                  <img
+                    src="/cap.png"
+                    alt="Cap PT. Surya Cerah Semesta"
+                    className="h-14 w-auto object-contain opacity-80"
+                  />
+                  {adminUser?.signature_url && (
+                    <img
+                      src={adminUser.signature_url}
+                      alt={`TTD ${adminName}`}
+                      className="absolute inset-0 m-auto h-20 max-w-[180px] object-contain mix-blend-multiply pointer-events-none"
+                    />
+                  )}
+                </div>
+                <p className="font-bold underline text-black">{adminName}</p>
                 <p className="text-[10px] text-slate-700">Sie. Admin Gudang PT. SCS</p>
               </td>
-              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
-                <p className="text-slate-700">
-                  ( {deliveryOrder.driver_name || '........................................'} )
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-32">
+                {driverUser?.signature_url && (
+                  <img
+                    src={driverUser.signature_url}
+                    alt={`TTD ${driverDisplayName || 'Driver'}`}
+                    className="h-20 max-w-[180px] mx-auto mb-1.5 object-contain mix-blend-multiply"
+                  />
+                )}
+                <p className="text-slate-700 font-semibold">
+                  ( {driverDisplayName || '........................................'} )
                 </p>
               </td>
-              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-28">
+              <td className="border border-slate-400 py-4 px-3 text-center align-bottom h-32">
                 <p className="text-slate-700">
                   ( ........................................ )
                 </p>
@@ -483,8 +612,15 @@ export const PrintableDeliveryOrder: React.FC<PrintableDeliveryOrderProps> = ({
       {/* Footer Resmi */}
       <div className="pt-2 text-[10px] text-slate-500 flex justify-between border-t border-slate-200">
         <span>PT. SURYA CERAH SEMESTA — Formulir Pengiriman Barang</span>
-        <span>{deliveryOrder.do_number}</span>
+        <span>
+          {effectivePages.length > 1
+            ? `${deliveryOrder.do_number}-${pageIdx + 1}`
+            : deliveryOrder.do_number}
+        </span>
       </div>
+    </div>
+        );
+      })}
     </div>
   );
 };

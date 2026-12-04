@@ -53,11 +53,11 @@ app.get('/api/users', async (req, res) => {
 
 app.post('/api/users', async (req, res) => {
   try {
-    const { id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active } = req.body;
+    const { id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active, signature_url } = req.body;
     await pool.query(
-      `INSERT INTO users (id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, name, email, role, pin_code, shift_id || 'shift-pagi', daily_wage || 0, late_penalty_hourly || 0, is_active ? 1 : 0]
+      `INSERT INTO users (id, name, email, role, pin_code, shift_id, daily_wage, late_penalty_hourly, is_active, signature_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, name, email, role, pin_code, shift_id || 'shift-pagi', daily_wage || 0, late_penalty_hourly || 0, is_active ? 1 : 0, signature_url || null]
     );
     res.json({ success: true, id });
   } catch (err: any) {
@@ -69,7 +69,7 @@ app.put('/api/users/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const fields = req.body;
-    const allowed = ['name', 'email', 'role', 'pin_code', 'shift_id', 'daily_wage', 'late_penalty_hourly', 'is_active'];
+    const allowed = ['name', 'email', 'role', 'pin_code', 'shift_id', 'daily_wage', 'late_penalty_hourly', 'is_active', 'signature_url'];
     const updates: string[] = [];
     const values: any[] = [];
     for (const key of allowed) {
@@ -105,10 +105,38 @@ app.put('/api/users/:id', async (req, res) => {
   }
 });
 
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete('/api/users/:id', async (req, res) => {
   try {
     const { id } = req.params;
     await pool.query('DELETE FROM users WHERE id = ?;', [id]);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -380,23 +408,32 @@ app.post('/api/expenses', async (req, res) => {
       expense_category,
       notes,
       created_by,
+      status,
+      approved_by,
+      approved_at,
     } = req.body;
 
     const expenseId = req.body.id || `tx-exp-${Date.now()}`;
+    const finalStatus = status === 'APPROVED' ? 'APPROVED' : 'PENDING';
+    const finalApprovedBy = finalStatus === 'APPROVED' ? approved_by || created_by : null;
+    const finalApprovedAt = finalStatus === 'APPROVED' ? approved_at || new Date().toISOString() : null;
 
     await conn.query(
       `INSERT INTO purchases_and_expenses 
-       (id, transaction_type, invoice_number, payment_method, total_amount, status, receipt_image_url, expense_category, notes, created_by)
-       VALUES (?, 'EXPENSE', ?, ?, ?, 'PENDING', ?, ?, ?, ?)`,
+       (id, transaction_type, invoice_number, payment_method, total_amount, status, receipt_image_url, expense_category, notes, created_by, approved_by, approved_at)
+       VALUES (?, 'EXPENSE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         expenseId,
         invoice_number,
         payment_method,
         total_amount,
+        finalStatus,
         receipt_image_url,
         expense_category,
         notes || null,
         created_by,
+        finalApprovedBy,
+        finalApprovedAt,
       ]
     );
 
@@ -406,19 +443,19 @@ app.post('/api/expenses', async (req, res) => {
     await conn.query(
       `INSERT INTO general_ledger 
        (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
-       VALUES (?, ?, NOW(), 'EXPENSE', ?, '5-103', ?, 0, ?, 'PENDING', ?)`,
-      [`gl-${expenseId}-dr`, invoice_number, expenseId, total_amount, desc, created_by]
+       VALUES (?, ?, NOW(), 'EXPENSE', ?, '5-103', ?, 0, ?, ?, ?)`,
+      [`gl-${expenseId}-dr`, invoice_number, expenseId, total_amount, desc, finalStatus, created_by]
     );
 
     await conn.query(
       `INSERT INTO general_ledger 
        (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
-       VALUES (?, ?, NOW(), 'EXPENSE', ?, ?, 0, ?, ?, 'PENDING', ?)`,
-      [`gl-${expenseId}-cr`, invoice_number, expenseId, creditAccount, total_amount, desc, created_by]
+       VALUES (?, ?, NOW(), 'EXPENSE', ?, ?, 0, ?, ?, ?, ?)`,
+      [`gl-${expenseId}-cr`, invoice_number, expenseId, creditAccount, total_amount, desc, finalStatus, created_by]
     );
 
     await conn.commit();
-    res.json({ id: expenseId, status: 'PENDING', message: 'Beban operasional berhasil dicatat ke MySQL' });
+    res.json({ id: expenseId, status: finalStatus, message: 'Beban operasional berhasil dicatat ke MySQL' });
   } catch (err: any) {
     await conn.rollback();
     res.status(500).json({ error: err.message });
@@ -808,6 +845,20 @@ app.post('/api/delivery-orders', async (req, res) => {
   }
 });
 
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/delivery-orders/:doNumber/deliver', async (req, res) => {
   try {
     const { doNumber } = req.params;
@@ -815,6 +866,34 @@ app.post('/api/delivery-orders/:doNumber/deliver', async (req, res) => {
     await pool.query(
       `UPDATE delivery_orders SET status='DELIVERED', delivery_photo_url=?, delivered_at=?, delivered_by=? WHERE do_number=?`,
       [delivery_photo_url, delivered_at, delivered_by, doNumber]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
     );
     res.json({ success: true });
   } catch (err: any) {
@@ -836,12 +915,64 @@ app.post('/api/delivery-orders/:doNumber/complaints', async (req, res) => {
   }
 });
 
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put('/api/delivery-complaints/:id/resolve', async (req, res) => {
   try {
-    const { loss_amount, resolution_note, resolved_by, resolved_at } = req.body;
+    const { id } = req.params;
+    const { loss_amount, resolution_note, resolved_by, resolved_at, do_number, item_name } = req.body;
+    const loss = Number(loss_amount) || 0;
     await pool.query(
       `UPDATE delivery_complaints SET status='RESOLVED', loss_amount=?, resolution_note=?, resolved_by=?, resolved_at=? WHERE id=?`,
-      [loss_amount || 0, resolution_note || '', resolved_by, resolved_at, req.params.id]
+      [loss, resolution_note || '', resolved_by, resolved_at, id]
+    );
+    if (loss > 0) {
+      const [rows]: any = await pool.query('SELECT do_number, item_name FROM delivery_complaints WHERE id=?', [id]);
+      const doNum = do_number || rows?.[0]?.do_number || '-';
+      const itemNm = item_name || rows?.[0]?.item_name || 'Retur/Selisih';
+      const ref = `CMP-${Date.now().toString().slice(-6)}`;
+      const [userRows]: any = await pool.query('SELECT id FROM users WHERE name=? OR id=? LIMIT 1', [resolved_by, resolved_by]);
+      const createdById = userRows?.[0]?.id || 'usr-acc-1';
+      await pool.query(
+        `INSERT INTO general_ledger
+         (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'ADJUSTMENT', ?, '5-104', ?, 0, ?, 'APPROVED', ?)
+         ON DUPLICATE KEY UPDATE id=id`,
+        [`gl-cmp-${id}-dr`, ref, id, loss, `Beban Kerusakan/Selisih Keluhan ${doNum} (${itemNm})`, createdById]
+      );
+      await pool.query(
+        `INSERT INTO general_ledger
+         (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
+         VALUES (?, ?, NOW(), 'ADJUSTMENT', ?, '1-104', 0, ?, ?, 'APPROVED', ?)
+         ON DUPLICATE KEY UPDATE id=id`,
+        [`gl-cmp-${id}-cr`, ref, id, loss, `Penyesuaian Persediaan Keluhan ${doNum}`, createdById]
+      );
+    }
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
     );
     res.json({ success: true });
   } catch (err: any) {
@@ -899,6 +1030,20 @@ app.post('/api/kitchen-orders', async (req, res) => {
   }
 });
 
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // 11. PAYROLL SLIPS & OWNER APPROVAL
 app.get('/api/payroll-slips', async (req, res) => {
   try {
@@ -930,6 +1075,20 @@ app.post('/api/payroll-slips', async (req, res) => {
         s.net_payout || 0, s.payment_date, JSON.stringify(s.attendance_ids || []),
         s.approval_status || 'PENDING_OWNER', s.owner_note || null, s.approved_by || null, s.approved_at || null,
       ]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
     );
     res.json({ success: true });
   } catch (err: any) {
@@ -1065,6 +1224,20 @@ app.post('/api/sales/:id/lock', async (req, res) => {
   }
 });
 
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/purchases/:id/pay', async (req, res) => {
   const conn = await pool.getConnection();
   try {
@@ -1112,7 +1285,7 @@ app.post('/api/stock-adjustments', async (req, res) => {
     await conn.query(
       `INSERT INTO stock_movements (id, product_id, movement_type, quantity, cost_at_time, reference_id, reason, performed_by)
        VALUES (?, ?, 'OUT_DAMAGED', ?, ?, ?, ?, ?)`,
-      [`sm-adj-${Date.now()}`, productId, -Math.abs(quantity), costPrice, adjRef, reason, userName || userId]
+      [`sm-adj-${Date.now()}`, productId, -Math.abs(quantity), costPrice, adjRef, reason, userId || 'usr-admin-1']
     );
     await conn.query(
       `INSERT INTO general_ledger (id, transaction_number, transaction_date, source_document_type, source_document_id, account_code, debit, credit, description, status, created_by)
@@ -1188,6 +1361,20 @@ app.post('/api/settings', async (req, res) => {
     await pool.query(
       `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)`,
       [key, String(value)]
+    );
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/delivery-complaints/:id/admin-followup', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { admin_note } = req.body;
+    await pool.query(
+      `UPDATE delivery_complaints SET resolution_note=? WHERE id=? AND status='OPEN'`,
+      [admin_note || '', id]
     );
     res.json({ success: true });
   } catch (err: any) {

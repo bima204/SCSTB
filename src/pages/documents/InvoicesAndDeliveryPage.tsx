@@ -13,13 +13,12 @@ import {
   AlertCircle,
   ExternalLink,
   Edit,
-  Lock,
-  Unlock,
   Check,
   AlertTriangle,
   RotateCcw,
   Camera,
   Trash2,
+  X,
 } from 'lucide-react';
 import { User, Sale, DeliveryOrder, DeliveryComplaint, KitchenOrder } from '../../types/accounting';
 import { mockDatabaseService } from '../../services/mockDatabaseService';
@@ -42,7 +41,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   const canAccessInvoices = currentUser.role === 'accountant' || currentUser.role === 'owner';
   const canAccessDeliveries = currentUser.role === 'admin' || currentUser.role === 'cashier' || currentUser.role === 'owner';
   const canAccessKitchenOrders = !isDistributor;
-  const [activeTab, setActiveTab] = useState<'invoices' | 'deliveries' | 'kitchen-orders'>(
+  const [activeTab, setActiveTab] = useState<'invoices' | 'deliveries' | 'kitchen-orders' | 'returns'>(
     !canAccessInvoices
       ? initialTab === 'kitchen-orders' && canAccessKitchenOrders
         ? 'kitchen-orders'
@@ -63,6 +62,26 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
       setActiveTab(initialTab);
     }
   }, [initialTab, canAccessInvoices, canAccessDeliveries, canAccessKitchenOrders]);
+
+  const [adminFollowupId, setAdminFollowupId] = useState<string | null>(null);
+  const [adminFollowupNote, setAdminFollowupNote] = useState('');
+  const [previewReturnPhoto, setPreviewReturnPhoto] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    let mounted = true;
+    mockDatabaseService
+      .syncWithDatabase()
+      .then((ok) => {
+        if (!ok || !mounted) return;
+        setSales(mockDatabaseService.getSales());
+        setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+        setKitchenOrders(mockDatabaseService.getKitchenOrders());
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab]);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -181,11 +200,14 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   const [koWeekLabel, setKoWeekLabel] = useState('Minggu 1 - Des 2026');
   const [koTargetDate, setKoTargetDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [koNotes, setKoNotes] = useState('');
-  const [koItems, setKoItems] = useState<Array<{ productId: string; quantity: number; sellingPrice: number }>>(() => [
+  const [koItems, setKoItems] = useState<
+    Array<{ productId: string; quantity: number; sellingPrice: number; deliveryDate: string }>
+  >(() => [
     {
       productId: products[0]?.id || '',
       quantity: 10,
       sellingPrice: products[0]?.selling_price || 0,
+      deliveryDate: new Date().toISOString().split('T')[0],
     },
   ]);
 
@@ -218,17 +240,21 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
   });
 
   const handleOpenPrintInvoice = (sale: Sale) => {
-    // Kuncian Invoice: Cek apakah invoice terkunci karena nota belum masuk
-    if (sale.is_invoice_locked) {
-      setPopupAlert({
-        type: 'error',
-        title: 'Invoice Terkunci',
-        message: 'Faktur Penjualan ini terkunci dan tidak dapat diterbitkan/dicetak karena Nota fisik/pembelian supplier belum diproses ke dalam sistem.',
-      });
-      return;
-    }
     setActiveSaleForPrint(sale);
     setSelectedPrintType('INVOICE');
+  };
+
+  const handleApproveKitchenOrder = (ko: KitchenOrder, sale?: Sale) => {
+    mockDatabaseService.updateKitchenOrder(ko.id, {
+      status: 'INVOICED',
+      rejection_reason: '',
+    });
+    setKitchenOrders(mockDatabaseService.getKitchenOrders());
+    setPopupAlert({
+      type: 'success',
+      title: 'Invoice Disetujui (Approved)',
+      message: `Pesanan ${ko.order_number}${sale ? ` (${sale.receipt_number})` : ''} telah di-Approve Akuntan dengan status BELUM LUNAS. Klik "Tandai Lunas" setelah pembayaran diterima.`,
+    });
   };
 
   const handleOpenPrintDO = (doItem: DeliveryOrder) => {
@@ -249,49 +275,108 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
     if (nextStatus === 'PAID') {
       const linkedKo = kitchenOrders.find((ko) => ko.linked_invoice_number === sale.receipt_number);
       if (linkedKo && !linkedKo.linked_do_number) {
-        const autoDO = mockDatabaseService.createDeliveryOrder({
-          saleId: sale.id,
-          saleReceiptNumber: sale.receipt_number,
-          customerName: linkedKo.kitchen_name,
-          customerPhone: linkedKo.kitchen_phone,
-          shippingAddress: linkedKo.kitchen_address,
-          driverName: 'Sodik (Distribusi)',
-          vehicleNumber: 'R-8921-DA',
-          deliveryDate: linkedKo.delivery_target_date,
-          notes: `Otomatis terbit setelah Invoice ${sale.receipt_number} disetujui Akuntan (${linkedKo.order_number})`,
-          items: linkedKo.items.map((it) => ({
-            product_id: it.product_id,
-            product_name: it.product_name,
-            quantity: it.quantity,
-            unit: it.unit,
-          })),
+        const groupedByDate = new Map<string, KitchenOrder['items']>();
+        for (const it of linkedKo.items) {
+          const dKey = it.delivery_date || linkedKo.delivery_target_date || new Date().toISOString().split('T')[0];
+          const arr = groupedByDate.get(dKey) || [];
+          arr.push(it);
+          groupedByDate.set(dKey, arr);
+        }
+        const sortedDates = Array.from(groupedByDate.keys()).sort();
+        const createdDOs: DeliveryOrder[] = [];
+        sortedDates.forEach((dKey, idx) => {
+          const dateItems = groupedByDate.get(dKey) || [];
+          const autoDO = mockDatabaseService.createDeliveryOrder({
+            saleId: sale.id,
+            saleReceiptNumber: sale.receipt_number,
+            customerName: linkedKo.kitchen_name,
+            customerPhone: linkedKo.kitchen_phone,
+            shippingAddress: linkedKo.kitchen_address,
+            driverName: 'Sodik (Distribusi)',
+            vehicleNumber: 'R-8921-DA',
+            deliveryDate: dKey,
+            notes: `Otomatis terbit setelah Invoice ${sale.receipt_number} disetujui Akuntan (${linkedKo.order_number} • Pengiriman ${idx + 1}/${sortedDates.length}: ${dKey})`,
+            items: dateItems.map((it) => ({
+              product_id: it.product_id,
+              product_name: it.product_name,
+              quantity: it.quantity,
+              unit: it.unit,
+              delivery_date: it.delivery_date || dKey,
+            })),
+          });
+          createdDOs.push(autoDO);
         });
         mockDatabaseService.updateKitchenOrder(linkedKo.id, {
-          linked_do_number: autoDO.do_number,
+          linked_do_number: createdDOs.map((d) => d.do_number).join(', '),
         });
         setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
         setKitchenOrders(mockDatabaseService.getKitchenOrders());
         setPopupAlert({
           type: 'success',
           title: 'Invoice Lunas & Surat Jalan Terbit!',
-          message: `Invoice ${sale.receipt_number} ditandai LUNAS dan Surat Jalan ${autoDO.do_number} otomatis diterbitkan di Admin.`,
+          message:
+            createdDOs.length > 1
+              ? `Invoice ${sale.receipt_number} LUNAS dan ${createdDOs.length} Surat Jalan (per tanggal kirim) otomatis diterbitkan: ${createdDOs.map((d) => d.do_number).join(', ')}.`
+              : `Invoice ${sale.receipt_number} ditandai LUNAS dan Surat Jalan ${createdDOs[0]?.do_number} otomatis diterbitkan di Admin.`,
         });
       }
     }
   };
 
-  const handleToggleInvoiceLock = (saleId: string) => {
-    const target = sales.find((s) => s.id === saleId);
-    if (!target) return;
-    const nextState = !target.is_invoice_locked;
-    mockDatabaseService.updateSaleLock(saleId, nextState);
-    setSales(mockDatabaseService.getSales());
-  };
-
-  // 1. Create DO from existing Sale
+  // 1. Create DO from existing Sale (memecah per tanggal pengiriman jika berasal dari Pesanan Dapur multi-tanggal)
   const handleCreateNewDO = (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetSaleForDO) return;
+
+    const linkedKo = kitchenOrders.find(
+      (ko) => ko.linked_invoice_number === targetSaleForDO.receipt_number
+    );
+
+    if (linkedKo && linkedKo.items.some((it) => it.delivery_date)) {
+      const groupedByDate = new Map<string, KitchenOrder['items']>();
+      for (const it of linkedKo.items) {
+        const dKey = it.delivery_date || linkedKo.delivery_target_date || new Date().toISOString().split('T')[0];
+        const arr = groupedByDate.get(dKey) || [];
+        arr.push(it);
+        groupedByDate.set(dKey, arr);
+      }
+      const sortedDates = Array.from(groupedByDate.keys()).sort();
+      const createdDOs: DeliveryOrder[] = [];
+      sortedDates.forEach((dKey, idx) => {
+        const dateItems = groupedByDate.get(dKey) || [];
+        const newDO = mockDatabaseService.createDeliveryOrder({
+          saleId: targetSaleForDO.id,
+          saleReceiptNumber: targetSaleForDO.receipt_number,
+          customerName: targetSaleForDO.customer_name || 'Pelanggan Toko',
+          customerPhone: targetSaleForDO.customer_phone,
+          shippingAddress: shippingAddress,
+          driverName: driverName,
+          vehicleNumber: vehicleNumber,
+          deliveryDate: dKey,
+          notes: `Pengiriman ${idx + 1}/${sortedDates.length} (${dKey}) • ${linkedKo.order_number}`,
+          items: dateItems.map((it) => ({
+            product_id: it.product_id,
+            product_name: it.product_name,
+            quantity: it.quantity,
+            unit: it.unit,
+            delivery_date: it.delivery_date || dKey,
+          })),
+        });
+        createdDOs.push(newDO);
+      });
+      mockDatabaseService.updateKitchenOrder(linkedKo.id, {
+        linked_do_number: createdDOs.map((d) => d.do_number).join(', '),
+      });
+      setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+      setKitchenOrders(mockDatabaseService.getKitchenOrders());
+      setIsCreateDOModalOpen(false);
+      setPopupAlert({
+        type: 'success',
+        title: `${createdDOs.length} Surat Jalan Berhasil Dibuat!`,
+        message: `Surat Jalan dibuat per tanggal pengiriman: ${createdDOs.map((d) => `${d.do_number} (${d.delivery_date})`).join(', ')}.`,
+      });
+      return;
+    }
 
     const newDO = mockDatabaseService.createDeliveryOrder({
       saleId: targetSaleForDO.id,
@@ -517,18 +602,22 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <FileText className="w-5 h-5 text-teal-600" />
-            {!canAccessInvoices
-              ? 'Surat Jalan Pengiriman (DO) & Catatan Returan'
-              : !canAccessDeliveries
-                ? 'Faktur Penjualan (Invoice) & Tagihan Dapur'
-                : 'Dokumen Faktur & Surat Jalan (PDF Resmi A4)'}
+            {isDistributor
+              ? 'Pengiriman Barang'
+              : !canAccessInvoices
+                ? 'Surat Jalan Pengiriman (DO) & Catatan Returan'
+                : !canAccessDeliveries
+                  ? 'Faktur Penjualan (Invoice) & Tagihan Dapur'
+                  : 'Dokumen Faktur & Surat Jalan (PDF Resmi A4)'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            {!canAccessInvoices
-              ? 'Kelola & cetak Surat Jalan fisik beserta catatan returan barang langsung di SJ (tanpa foto pengantaran).'
-              : !canAccessDeliveries
-                ? 'Kelola Faktur Penjualan (Lunas/Tempo) dan tagihan Dapur MBG resmi berformat PDF A4.'
-                : 'Unduh & cetak Faktur Penjualan (Lunas/Tempo) serta Surat Jalan Ekspedisi fisik.'}
+            {isDistributor
+              ? 'Konfirmasi barang sampai di lokasi tujuan & laporkan returan lapangan.'
+              : !canAccessInvoices
+                ? 'Kelola & cetak Surat Jalan fisik beserta catatan returan barang langsung di SJ (tanpa foto pengantaran).'
+                : !canAccessDeliveries
+                  ? 'Kelola Faktur Penjualan (Lunas/Tempo) dan tagihan Dapur MBG resmi berformat PDF A4.'
+                  : 'Unduh & cetak Faktur Penjualan (Lunas/Tempo) serta Surat Jalan Ekspedisi fisik.'}
           </p>
         </div>
 
@@ -558,13 +647,15 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 setKoKitchenPhone('0812-3456-7890');
                 setKoKitchenAddress('Jl. Raya Banjarnegara');
                 setKoWeekLabel('Minggu 1 - Des 2026');
-                setKoTargetDate(new Date().toISOString().split('T')[0]);
+                const todayIso = new Date().toISOString().split('T')[0];
+                setKoTargetDate(todayIso);
                 setKoNotes('');
                 setKoItems([
                   {
                     productId: products[0]?.id || '',
                     quantity: 10,
                     sellingPrice: products[0]?.selling_price || 0,
+                    deliveryDate: todayIso,
                   },
                 ]);
                 setIsKitchenOrderModalOpen(true);
@@ -603,8 +694,9 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
             </>
           )}
 
-          {/* Tab Switcher */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
+          {/* Tab Switcher (disembunyikan untuk Distributor karena hanya 1 halaman Pengiriman) */}
+          {!isDistributor && (
+            <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
             {canAccessInvoices && (
               <button
                 type="button"
@@ -647,7 +739,24 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 <span>Pesanan Dapur MBG ({kitchenOrders.length})</span>
               </button>
             )}
+            {!isDistributor && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('returns')}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === 'returns'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                <span>
+                  Returan Pengiriman ({deliveryOrders.reduce((acc, d) => acc + (d.complaints?.length || 0), 0)})
+                </span>
+              </button>
+            )}
           </div>
+          )}
         </div>
       </div>
 
@@ -705,21 +814,19 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   <th className="p-3">Pelanggan / Toko</th>
                   <th className="p-3 text-right">Total Nilai</th>
                   <th className="p-3 text-center">Status Pembayaran</th>
-                  <th className="p-3 text-center">Kuncian Nota Invoice</th>
                   <th className="p-3 text-center">Aksi Dokumen</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredSales.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-400">
+                    <td colSpan={6} className="p-8 text-center text-slate-400">
                       Tidak ada transaksi faktur yang cocok dengan pencarian.
                     </td>
                   </tr>
                 ) : (
                   filteredSales.map((s) => {
                     const isPaid = isSalePaid(s);
-                    const isLocked = Boolean(s.is_invoice_locked);
                     const linkedOrder = kitchenOrders.find((ko) => ko.linked_invoice_number === s.receipt_number);
 
                     return (
@@ -765,6 +872,32 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                                   </span>
                                 )}
                               </>
+                            ) : linkedOrder?.status === 'REQUESTED' ? (
+                              <>
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200">
+                                  MENUNGGU APPROVE
+                                </span>
+                                <span className="text-[9px] font-semibold text-slate-500">BELUM LUNAS</span>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveKitchenOrder(linkedOrder, s)}
+                                    className="px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectingKitchenOrder(linkedOrder);
+                                      setRejectReasonText('');
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Tolak
+                                  </button>
+                                </div>
+                              </>
                             ) : isPaid ? (
                               <>
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -809,60 +942,17 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                           </div>
                         </td>
 
-                        {/* Status Kuncian Penerbitan Invoice */}
-                        <td className="p-3 text-center">
-                          {isLocked ? (
-                            <div className="inline-flex flex-col items-center gap-1">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-700 border border-amber-300 flex items-center gap-1">
-                                <Lock className="w-3 h-3 text-amber-600" />
-                                <span>TERKUNCI (Nota Belum Masuk)</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleInvoiceLock(s.id)}
-                                className="text-[9px] text-blue-600 hover:text-blue-800 underline cursor-pointer"
-                                title="Klik untuk konfirmasi bahwa nota fisik telah masuk sistem"
-                              >
-                                [Buka Kunci: Nota Masuk]
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex flex-col items-center gap-1">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-                                <Unlock className="w-3 h-3 text-emerald-600" />
-                                <span>Siap Terbit</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleInvoiceLock(s.id)}
-                                className="text-[9px] text-slate-400 hover:text-slate-600 underline cursor-pointer"
-                              >
-                                [Kunci Invoice]
-                              </button>
-                            </div>
-                          )}
-                        </td>
-
                         <td className="p-3 text-center">
                           <div className="inline-flex items-center gap-1.5">
-                            {/* Cetak Invoice Button (Disabled jika terkunci) */}
+                            {/* Cetak Invoice Button */}
                             <button
                               type="button"
                               onClick={() => handleOpenPrintInvoice(s)}
-                              disabled={isLocked}
-                              className={`px-2.5 py-1 rounded-lg font-medium text-xs flex items-center gap-1 transition-all ${
-                                isLocked
-                                  ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                  : 'bg-slate-900 hover:bg-slate-800 text-white shadow-2xs cursor-pointer'
-                              }`}
-                              title={
-                                isLocked
-                                  ? 'Terkunci: Invoice belum bisa diterbitkan sebelum nota masuk dan diproses di sistem'
-                                  : 'Cetak Faktur Penjualan Resmi A4'
-                              }
+                              className="px-2.5 py-1 rounded-lg font-medium text-xs flex items-center gap-1 transition-all bg-slate-900 hover:bg-slate-800 text-white shadow-2xs cursor-pointer"
+                              title="Cetak Faktur Penjualan Resmi A4"
                             >
-                              {isLocked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : <Printer className="w-3.5 h-3.5" />}
-                              <span>{isLocked ? 'Invoice Terkunci' : 'Cetak Faktur'}</span>
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Cetak Faktur</span>
                             </button>
 
                             {/* Tombol Buat DO dari faktur ini */}
@@ -893,7 +983,130 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
 
       {/* Tab 2: Daftar Surat Jalan (Delivery Orders) */}
       {activeTab === 'deliveries' && (
-        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+        <>
+          {/* Mobile / Android Card List (efisien untuk layar kecil & kurir lapangan) */}
+          <div className="md:hidden space-y-3">
+            {filteredDOs.length === 0 ? (
+              <div className="p-8 text-center rounded-2xl border border-slate-200 bg-white text-xs text-slate-400">
+                Tidak ada Surat Jalan yang cocok dengan pencarian.
+              </div>
+            ) : (
+              filteredDOs.map((d) => (
+                <div
+                  key={d.id}
+                  className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-teal-700 text-sm">{d.do_number}</span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                        d.status === 'DELIVERED'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-teal-50 text-teal-700 border-teal-200'
+                      }`}
+                    >
+                      {d.status === 'DELIVERED' ? 'SAMPAI (TERKIRIM)' : d.status}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="font-bold text-slate-900 text-sm">{d.customer_name}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{d.shipping_address}</div>
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      Tgl Kirim: <strong className="text-slate-600">{d.delivery_date}</strong> &bull; {d.items.length} item
+                    </div>
+                  </div>
+
+                  {d.items.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 space-y-0.5">
+                      {d.items.slice(0, 3).map((it, idx) => (
+                        <div key={idx} className="flex justify-between gap-2">
+                          <span className="truncate">{it.product_name}</span>
+                          <span className="font-mono font-semibold text-slate-800 shrink-0">
+                            {it.quantity} {it.unit}
+                          </span>
+                        </div>
+                      ))}
+                      {d.items.length > 3 && (
+                        <div className="text-[10px] text-slate-400">+{d.items.length - 3} item lainnya</div>
+                      )}
+                    </div>
+                  )}
+
+                  {(d.return_notes || (d.complaints?.length || 0) > 0) && (
+                    <div className="text-[11px] text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                      Returan: {d.return_notes || `${d.complaints!.length} catatan`}
+                    </div>
+                  )}
+
+                  {isDistributor ? (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      {d.status === 'DELIVERED' ? (
+                        <div className="py-2 px-3 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5">
+                          <Check className="w-4 h-4" />
+                          <span>Sudah Sampai</span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
+                            setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                          }}
+                          className="py-2 px-3 rounded-xl bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Sampai</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDOForComplaint(d);
+                          setComplaintIssueType('KURANG');
+                          setComplaintItemName(d.items[0]?.product_name || '');
+                          setComplaintQtyAffected(1);
+                          setComplaintDescription('');
+                          setComplaintPhotoUrl('');
+                        }}
+                        className="py-2 px-3 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <AlertTriangle className="w-4 h-4" />
+                        <span>Report Returan</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPrintDO(d)}
+                        className="flex-1 py-2 px-3 rounded-xl bg-slate-900 text-white font-semibold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak SJ</span>
+                      </button>
+                      {d.status !== 'DELIVERED' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
+                            setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                          }}
+                          className="flex-1 py-2 px-3 rounded-xl bg-lime-400 text-lime-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Sampai</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 uppercase text-[10px] tracking-wider">
@@ -948,7 +1161,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                               : 'bg-teal-50 text-teal-700 border-teal-200'
                           }`}
                         >
-                          {d.status === 'DELIVERED' ? 'SAMPAI (DELIVERED)' : d.status}
+                          {d.status === 'DELIVERED' ? 'SAMPAI (TERKIRIM)' : d.status}
                         </span>
                         {d.revision_count ? (
                           <div className="text-[9px] text-amber-700 font-semibold mt-1">
@@ -962,41 +1175,81 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         )}
                       </td>
                       <td className="p-3 text-center">
-                        <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenPrintDO(d)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>Cetak SJ</span>
-                          </button>
-
-                          {d.status !== 'DELIVERED' && (
+                        {isDistributor ? (
+                          <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+                            {d.status === 'DELIVERED' ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-xs inline-flex items-center gap-1">
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Sudah Sampai</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
+                                  setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                                title="Tandai barang sudah sampai di tujuan"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Sampai</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
-                                mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
-                                setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                                setActiveDOForComplaint(d);
+                                setComplaintIssueType('KURANG');
+                                setComplaintItemName(d.items[0]?.product_name || '');
+                                setComplaintQtyAffected(1);
+                                setComplaintDescription('');
+                                setComplaintPhotoUrl('');
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                              title="Tandai barang sudah sampai sesuai Surat Jalan"
+                              className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                              title="Laporkan barang kurang, rusak, atau returan di lapangan"
                             >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Tandai Sampai</span>
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Report Returan</span>
                             </button>
-                          )}
+                          </div>
+                        ) : (
+                          <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPrintDO(d)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Cetak SJ</span>
+                            </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleOpenRevisionModalWithDO(d)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
-                            title="Revisi data & tulis catatan returan di Surat Jalan ini"
-                          >
-                            <Edit className="w-3.5 h-3.5 text-lime-600" />
-                            <span>Revisi / Returan</span>
-                          </button>
-                        </div>
+                            {d.status !== 'DELIVERED' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  mockDatabaseService.updateDeliveryOrderStatus(d.id, 'DELIVERED');
+                                  setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-semibold text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                                title="Tandai barang sudah sampai sesuai Surat Jalan"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Tandai Sampai</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRevisionModalWithDO(d)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-xs inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                              title="Revisi data & tulis catatan returan di Surat Jalan ini"
+                            >
+                              <Edit className="w-3.5 h-3.5 text-lime-600" />
+                              <span>Revisi / Returan</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -1005,6 +1258,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
             </table>
           </div>
         </div>
+        </>
       )}
 
       {/* Tab 3: Pesanan Mingguan Dapur MBG */}
@@ -1046,10 +1300,18 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                           className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
                             ko.status === 'REJECTED'
                               ? 'bg-rose-100 text-rose-800 border-rose-300'
+                              : ko.status === 'REQUESTED'
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
                               : 'bg-lime-100 text-lime-900 border-lime-300'
                           }`}
                         >
-                          {ko.status === 'REJECTED' ? 'DITOLAK AKUNTAN' : ko.status}
+                          {ko.status === 'REJECTED'
+                            ? 'DITOLAK AKUNTAN'
+                            : ko.status === 'REQUESTED'
+                            ? 'MENUNGGU APPROVE'
+                            : ko.status === 'INVOICED'
+                            ? 'APPROVED'
+                            : ko.status}
                         </span>
                         {linkedSale && (
                           <span
@@ -1102,8 +1364,8 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                     </div>
 
                     <div className="flex flex-wrap gap-2 pt-1">
-                      {/* Surat Jalan: Hanya Admin & Owner (tidak tampil jika pesanan ditolak Akuntan) */}
-                      {canAccessDeliveries && !isDistributor && ko.status !== 'REJECTED' && (
+                      {/* Surat Jalan: Hanya Admin & Owner (tampil setelah di-Approve Akuntan) */}
+                      {canAccessDeliveries && !isDistributor && ko.status !== 'REJECTED' && ko.status !== 'REQUESTED' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -1125,6 +1387,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                                 product_name: it.product_name,
                                 quantity: it.quantity,
                                 unit: it.unit,
+                                delivery_date: it.delivery_date || ko.delivery_target_date,
                               })),
                             });
                             mockDatabaseService.updateKitchenOrder(ko.id, {
@@ -1200,6 +1463,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                                 productId: it.product_id,
                                 quantity: it.quantity,
                                 sellingPrice: Number(it.selling_price ?? (it as any).selling_unit_price ?? 0) || 0,
+                                deliveryDate: it.delivery_date || ko.delivery_target_date,
                               }))
                             );
                             setIsKitchenOrderModalOpen(true);
@@ -1215,18 +1479,29 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         </button>
                       )}
 
-                      {/* Akuntan / Owner: Tandai Lunas & Tolak/Kembalikan */}
+                      {/* Akuntan / Owner: Approve dulu (status tetap BELUM LUNAS), baru Tandai Lunas */}
                       {canAccessInvoices && ko.status !== 'REJECTED' && !isLinkedPaid && (
                         <>
-                          {linkedSale && (
+                          {ko.status === 'REQUESTED' ? (
                             <button
                               type="button"
-                              onClick={() => handleToggleMarkPaid(linkedSale)}
-                              className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
+                              onClick={() => handleApproveKitchenOrder(ko, linkedSale)}
+                              className="py-1.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              <span>Tandai Lunas</span>
+                              <span>Approve</span>
                             </button>
+                          ) : (
+                            linkedSale && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMarkPaid(linkedSale)}
+                                className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Tandai Lunas</span>
+                              </button>
+                            )
                           )}
                           <button
                             type="button"
@@ -1426,6 +1701,187 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: Returan Pengiriman (dari Distributor Lapangan -> Tindak Lanjut Admin & Akuntan) */}
+      {activeTab === 'returns' && (
+        <div className="space-y-3">
+          {(() => {
+            const q = searchQuery.trim().toLowerCase();
+            const allReturns = deliveryOrders
+              .flatMap((d) =>
+                (d.complaints || []).map((c) => ({
+                  ...c,
+                  customer_name: d.customer_name,
+                  driver_name: d.driver_name,
+                  delivery_date: d.delivery_date,
+                }))
+              )
+              .filter(
+                (c) =>
+                  !q ||
+                  c.do_number.toLowerCase().includes(q) ||
+                  c.customer_name.toLowerCase().includes(q) ||
+                  c.item_name.toLowerCase().includes(q) ||
+                  c.description.toLowerCase().includes(q)
+              )
+              .sort((a, b) => (b.reported_at || '').localeCompare(a.reported_at || ''));
+
+            if (allReturns.length === 0) {
+              return (
+                <div className="p-10 text-center bg-white rounded-2xl border border-slate-200 text-xs text-slate-400">
+                  Belum ada laporan returan / keluhan pengiriman dari distributor lapangan.
+                </div>
+              );
+            }
+
+            return allReturns.map((c) => (
+              <div key={c.id} className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                  <div>
+                    <span className="font-mono font-bold text-slate-900">{c.do_number}</span> &bull;{' '}
+                    <span className="font-bold text-slate-800">{c.customer_name}</span> &bull;{' '}
+                    <span className="text-rose-700 font-bold">
+                      {c.issue_type || 'RETURAN'} ({c.item_name} x{c.qty_affected})
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                      c.status === 'RESOLVED'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }`}
+                  >
+                    {c.status === 'RESOLVED' ? 'SELESAI (AKUNTAN)' : 'OPEN (BUTUH TINDAK LANJUT)'}
+                  </span>
+                </div>
+
+                <p className="text-slate-700">{c.description}</p>
+                <div className="text-[11px] text-slate-400">
+                  Dilaporkan oleh <strong className="text-slate-600">{c.reported_by}</strong> &bull;{' '}
+                  {new Date(c.reported_at).toLocaleString('id-ID')}
+                </div>
+
+                {c.photo_url && (
+                  <div className="pt-1">
+                    <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">Foto Bukti Returan:</div>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewReturnPhoto(c.photo_url || null)}
+                      className="inline-block rounded-lg overflow-hidden border border-slate-300 hover:border-lime-500 cursor-pointer"
+                      title="Klik untuk perbesar foto returan"
+                    >
+                      <img src={c.photo_url} alt="Foto Returan" className="h-28 w-36 object-cover" />
+                    </button>
+                  </div>
+                )}
+
+                {c.status === 'OPEN' && c.resolution_note && (
+                  <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-800">
+                    <strong>Tindak Lanjut Admin:</strong> {c.resolution_note}
+                  </div>
+                )}
+
+                {c.status === 'RESOLVED' && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800">
+                    <strong>Penyesuaian Akuntan ({c.resolved_by}):</strong> {c.resolution_note}
+                    {c.loss_amount ? ` • Beban 5-104: Rp ${c.loss_amount.toLocaleString('id-ID')}` : ''}
+                  </div>
+                )}
+
+                {canAccessDeliveries && c.status === 'OPEN' && (
+                  adminFollowupId === c.id ? (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <label className="block text-[10px] font-bold uppercase text-slate-600">
+                        Catatan Tindak Lanjut Admin (untuk diteruskan ke Akuntan):
+                      </label>
+                      <input
+                        type="text"
+                        value={adminFollowupNote}
+                        onChange={(e) => setAdminFollowupNote(e.target.value)}
+                        placeholder="Misal: Barang pengganti sudah dikirim / ajukan potong tagihan ke Akuntan..."
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const note = adminFollowupNote.trim();
+                            if (!note) return;
+                            await fetch(`/api/delivery-complaints/${encodeURIComponent(c.id)}/admin-followup`, {
+                              method: 'PUT',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ admin_note: `${currentUser.name}: ${note}` }),
+                            }).catch(() => {});
+                            await mockDatabaseService.syncWithDatabase();
+                            setDeliveryOrders(mockDatabaseService.getDeliveryOrders());
+                            setAdminFollowupId(null);
+                            setAdminFollowupNote('');
+                            setPopupAlert({
+                              type: 'success',
+                              title: 'Tindak Lanjut Admin Tersimpan',
+                              message: `Catatan tindak lanjut untuk ${c.do_number} sudah disimpan & diteruskan ke Akuntan.`,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-500 text-lime-950 font-bold cursor-pointer"
+                        >
+                          Simpan Tindak Lanjut Admin
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdminFollowupId(null)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 font-semibold cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminFollowupId(c.id);
+                        setAdminFollowupNote(c.resolution_note || '');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Edit className="w-3.5 h-3.5 text-lime-400" />
+                      <span>{c.resolution_note ? 'Edit Tindak Lanjut Admin' : 'Tindak Lanjut Admin'}</span>
+                    </button>
+                  )
+                )}
+              </div>
+            ));
+          })()}
+        </div>
+      )}
+
+      {previewReturnPhoto && (
+        <div
+          className="fixed inset-0 z-120 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
+          onClick={() => setPreviewReturnPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-2xl p-4 max-w-2xl w-full shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-sm text-slate-900">Foto Bukti Returan Lapangan</h4>
+              <button
+                type="button"
+                onClick={() => setPreviewReturnPhoto(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewReturnPhoto}
+              alt="Foto Returan"
+              className="w-full max-h-[70vh] object-contain rounded-xl border border-slate-200 bg-slate-50"
+            />
           </div>
         </div>
       )}
@@ -1707,90 +2163,6 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         </div>
       )}
 
-      {/* Modal Terbitkan Surat Jalan Baru dari Faktur */}
-      {isCreateDOModalOpen && targetSaleForDO && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Truck className="w-4 h-4 text-teal-600" />
-                Terbitkan Surat Jalan (DO)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsCreateDOModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                &times;
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateNewDO} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">Ref. Faktur:</label>
-                <input
-                  type="text"
-                  disabled
-                  value={`${targetSaleForDO.receipt_number} • ${targetSaleForDO.customer_name || 'Pelanggan Toko'}`}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-medium"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">Nama Sopir / Kurir:</label>
-                <input
-                  type="text"
-                  required
-                  value={driverName}
-                  onChange={(e) => setDriverName(e.target.value)}
-                  placeholder="Nama sopir pengantar..."
-                  className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">No. Polisi Kendaraan:</label>
-                <input
-                  type="text"
-                  required
-                  value={vehicleNumber}
-                  onChange={(e) => setVehicleNumber(e.target.value)}
-                  placeholder="Contoh: R-1234-DA..."
-                  className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">Alamat Tujuan Pengiriman:</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={shippingAddress}
-                  onChange={(e) => setShippingAddress(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-900 focus:outline-none focus:border-slate-800"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCreateDOModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold shadow-xs cursor-pointer"
-                >
-                  Terbitkan &amp; Cetak DO
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Modal Barang Sampai + Foto Bukti Serah Terima (Pak Sodik) */}
       {activeDOForArrival && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1879,7 +2251,6 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         </div>
       )}
 
-      {/* Modal Form Keluhan / Selisih Pengiriman Lapangan (Pak Sodik) */}
       {activeDOForComplaint && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
@@ -2037,7 +2408,6 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         </div>
       )}
 
-      {/* Modal Buat Invoice Penjualan B2B (Mark-Up Dapur MBG) */}
       {isB2BInvoiceModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
@@ -2286,7 +2656,6 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         </div>
       )}
 
-      {/* Modal Catat Pesanan Mingguan Dapur MBG */}
       {isKitchenOrderModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
@@ -2332,6 +2701,12 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                   .filter(Boolean) as KitchenOrder['items'];
                 if (items.length === 0) return;
 
+                const derivedTargetDate =
+                  items
+                    .map((i) => i.delivery_date)
+                    .filter(Boolean)
+                    .sort()[0] || koTargetDate;
+
                 if (editingKitchenOrderId) {
                   const existingOrder = kitchenOrders.find((x) => x.id === editingKitchenOrderId);
                   const totalEst = items.reduce((s, it) => s + (it.estimated_cost || 0) * (it.quantity || 0), 0);
@@ -2342,12 +2717,12 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                     kitchen_phone: koKitchenPhone,
                     kitchen_address: koKitchenAddress,
                     week_label: koWeekLabel,
-                    delivery_target_date: koTargetDate,
+                    delivery_target_date: derivedTargetDate,
                     items,
                     total_estimated_cost: totalEst,
                     total_selling_amount: totalSell,
                     notes: koNotes || undefined,
-                    status: 'INVOICED',
+                    status: 'REQUESTED',
                     rejection_reason: '',
                   });
 
@@ -2371,7 +2746,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         customer_name: koKitchenName,
                         customer_phone: koKitchenPhone,
                         customer_address: koKitchenAddress,
-                        due_date: koTargetDate,
+                        due_date: derivedTargetDate,
                         notes: `Pesanan ${existingOrder.order_number} (${koWeekLabel})`,
                       });
                     }
@@ -2382,7 +2757,7 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                     kitchenPhone: koKitchenPhone,
                     kitchenAddress: koKitchenAddress,
                     weekLabel: koWeekLabel,
-                    deliveryTargetDate: koTargetDate,
+                    deliveryTargetDate: derivedTargetDate,
                     items,
                     notes: koNotes || undefined,
                     createdBy: currentUser.name,
@@ -2409,12 +2784,12 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                       customerName: koKitchenName,
                       customerPhone: koKitchenPhone,
                       customerAddress: koKitchenAddress,
-                      dueDate: koTargetDate,
+                      dueDate: derivedTargetDate,
                       notes: `Pesanan ${createdOrder.order_number} (${koWeekLabel})`,
                     });
 
                     mockDatabaseService.updateKitchenOrder(createdOrder.id, {
-                      status: 'INVOICED',
+                      status: 'REQUESTED',
                       linked_invoice_number: newSale.receipt_number,
                     });
                   }
@@ -2451,34 +2826,30 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Alamat Dapur:</label>
-                  <input
-                    type="text"
-                    required
-                    value={koKitchenAddress}
-                    onChange={(e) => setKoKitchenAddress(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Target Tanggal Kirim:</label>
-                  <input
-                    type="date"
-                    required
-                    value={koTargetDate}
-                    onChange={(e) => setKoTargetDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
-                  />
-                </div>
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">Alamat Dapur:</label>
+                <input
+                  type="text"
+                  required
+                  value={koKitchenAddress}
+                  onChange={(e) => setKoKitchenAddress(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"
+                />
               </div>
 
               <div className="pt-2 border-t border-slate-100 space-y-2">
-                <label className="block text-slate-700 font-semibold">Daftar Kebutuhan Barang &amp; Harga Mark-Up:</label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-slate-700 font-semibold">
+                    Daftar Kebutuhan Barang, Harga Mark-Up &amp; Tanggal Kirim:
+                  </label>
+                  <span className="text-[10px] text-slate-400">
+                    Beda tanggal = otomatis jadi SJ terpisah per hari
+                  </span>
+                </div>
                 {koItems.map((it, idx) => (
                   <div key={idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-6">
+                    <div className="col-span-12 sm:col-span-4">
+                      <label className="block text-[9px] font-semibold text-slate-400 mb-0.5 sm:hidden">Barang</label>
                       <select
                         value={it.productId}
                         onChange={(e) => {
@@ -2497,7 +2868,8 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         ))}
                       </select>
                     </div>
-                    <div className="col-span-2">
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[9px] font-semibold text-slate-400 mb-0.5 sm:hidden">Qty</label>
                       <input
                         type="number"
                         min="1"
@@ -2510,7 +2882,8 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-center font-bold"
                       />
                     </div>
-                    <div className="col-span-4">
+                    <div className="col-span-8 sm:col-span-3">
+                      <label className="block text-[9px] font-semibold text-slate-400 mb-0.5 sm:hidden">Harga</label>
                       <RupiahInput
                         value={it.sellingPrice}
                         onChange={(val) => {
@@ -2521,13 +2894,47 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
                         className="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-right font-mono font-bold"
                       />
                     </div>
+                    <div className="col-span-10 sm:col-span-2">
+                      <label className="block text-[9px] font-semibold text-slate-400 mb-0.5 sm:hidden">Tgl Kirim</label>
+                      <input
+                        type="date"
+                        value={it.deliveryDate || koTargetDate}
+                        onChange={(e) => {
+                          const next = [...koItems];
+                          next[idx].deliveryDate = e.target.value;
+                          setKoItems(next);
+                        }}
+                        className="w-full px-1.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-mono"
+                        title="Tanggal pengiriman item ini"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex justify-end">
+                      {koItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setKoItems(koItems.filter((_, i) => i !== idx))}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Hapus baris"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
                 <button
                   type="button"
                   onClick={() => {
                     const p = products[0];
-                    setKoItems([...koItems, { productId: p?.id || '', quantity: 1, sellingPrice: p?.selling_price || 0 }]);
+                    setKoItems([
+                      ...koItems,
+                      {
+                        productId: p?.id || '',
+                        quantity: 1,
+                        sellingPrice: p?.selling_price || 0,
+                        deliveryDate: koTargetDate,
+                      },
+                    ]);
                   }}
                   className="text-[11px] font-semibold text-teal-700 flex items-center gap-1 cursor-pointer"
                 >
@@ -2559,7 +2966,6 @@ export const InvoicesAndDeliveryPage: React.FC<InvoicesAndDeliveryPageProps> = (
         </div>
       )}
 
-      {/* Modal Tolak / Kembalikan Pesanan ke Admin (dari Akuntan) */}
       {rejectingKitchenOrder && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4">

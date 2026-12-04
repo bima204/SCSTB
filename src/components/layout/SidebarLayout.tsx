@@ -10,6 +10,7 @@ import {
   Layers,
   Sun,
   Moon,
+  Truck,
 } from 'lucide-react';
 import { User, UserRole } from '../../types/accounting';
 import { useTheme } from '../../context/ThemeContext';
@@ -61,7 +62,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
 
   // Determine home dashboard page according to role
   const getHomeDashboard = (role: UserRole): ActivePage => {
-    if (role === 'distribusi' || isDistributorUser(currentUser)) return 'delivery-order-list';
+    if (role === 'distribusi' || isDistributorUser(currentUser)) return 'distributor-dashboard';
     if (role === 'admin' || role === 'cashier') return 'admin-dashboard';
     if (role === 'accountant') return 'accountant-dashboard';
     return 'executive-dashboard';
@@ -190,7 +191,90 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
             Hanya tampil di layar ponsel (md:hidden)
            =================================================================== */}
         <div className="md:hidden fixed bottom-3 left-4 right-4 z-40">
-          <nav className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl rounded-full px-3 py-1.5 flex items-center justify-around relative">
+          {isDistributorUser(currentUser) ? (
+            <nav className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl rounded-full px-3 py-1.5 grid grid-cols-4 items-center">
+              {/* 1. Dashboard */}
+              <button
+                type="button"
+                onClick={() => onNavigate(homePage)}
+                className="flex flex-col items-center justify-center py-1 px-1 cursor-pointer transition-all"
+              >
+                <div
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                    activePage === 'distributor-dashboard' ? 'bg-lime-400 text-lime-950 font-bold shadow-xs' : 'text-slate-400'
+                  }`}
+                >
+                  <Home className="w-4 h-4" />
+                </div>
+                <span
+                  className={`text-[10px] mt-0.5 ${
+                    activePage === 'distributor-dashboard' ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
+                  }`}
+                >
+                  Dashboard
+                </span>
+              </button>
+
+              {/* 2. Pengiriman (Status Sampai & Report Returan) */}
+              <button
+                type="button"
+                onClick={() => onNavigate('delivery-order-list')}
+                className="flex flex-col items-center justify-center py-1 px-1 cursor-pointer transition-all"
+              >
+                <div
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                    isDocActive ? 'bg-lime-400 text-lime-950 font-bold shadow-xs' : 'text-slate-400'
+                  }`}
+                >
+                  <Truck className="w-4 h-4" />
+                </div>
+                <span
+                  className={`text-[10px] mt-0.5 ${
+                    isDocActive ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
+                  }`}
+                >
+                  Pengiriman
+                </span>
+              </button>
+
+              {/* 3. Absen */}
+              <button
+                type="button"
+                onClick={() => onNavigate('attendance-kiosk')}
+                className="flex flex-col items-center justify-center py-1 px-1 cursor-pointer transition-all"
+              >
+                <div
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                    activePage === 'attendance-kiosk' ? 'bg-lime-400 text-lime-950 font-bold shadow-xs' : 'text-slate-400'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                </div>
+                <span
+                  className={`text-[10px] mt-0.5 ${
+                    activePage === 'attendance-kiosk' ? 'text-slate-900 font-extrabold' : 'text-slate-400 font-medium'
+                  }`}
+                >
+                  Absen
+                </span>
+              </button>
+
+              {/* 4. Pengaturan */}
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex flex-col items-center justify-center py-1 px-1 cursor-pointer transition-all"
+              >
+                <div className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-800">
+                  <Settings className="w-4 h-4" />
+                </div>
+                <span className="text-[10px] mt-0.5 text-slate-400 font-medium">
+                  Pengaturan
+                </span>
+              </button>
+            </nav>
+          ) : (
+            <nav className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-2xl rounded-full px-3 py-1.5 flex items-center justify-around relative">
             {/* Tab 1: Beranda / Dashboard */}
             <button
               type="button"
@@ -317,6 +401,7 @@ export const SidebarLayout: React.FC<SidebarLayoutProps> = ({
               </span>
             </button>
           </nav>
+          )}
         </div>
       </div>
 

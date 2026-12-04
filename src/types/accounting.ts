@@ -25,6 +25,7 @@ export interface User {
   daily_wage: number;
   late_penalty_hourly: number;
   is_active: boolean;
+  signature_url?: string;
 }
 
 export interface ChartOfAccount {
@@ -170,6 +171,7 @@ export interface DeliveryOrder {
     product_name: string;
     quantity: number;
     unit: string;
+    delivery_date?: string;
     notes?: string;
   }[];
   notes?: string;
@@ -237,6 +239,7 @@ export interface KitchenOrderItem {
   unit: string;
   estimated_cost: number;
   selling_price: number;
+  delivery_date?: string;
 }
 
 export interface KitchenOrder {

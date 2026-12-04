@@ -388,24 +388,33 @@ export const mockDatabaseService = {
     return newRecord;
   },
 
-  createExpense(expense: Omit<PurchaseAndExpense, 'id' | 'created_at' | 'status'>): PurchaseAndExpense {
+  createExpense(
+    expense: Omit<PurchaseAndExpense, 'id' | 'created_at' | 'status'> & { autoApprove?: boolean }
+  ): PurchaseAndExpense {
     const list = this.getPurchasesAndExpenses();
     const id = `tx-exp-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const isAutoApproved = Boolean(expense.autoApprove);
+    const finalStatus: PurchaseAndExpense['status'] = isAutoApproved ? 'APPROVED' : 'PENDING';
+    const { autoApprove: _ignored, ...expenseFields } = expense;
+
     const newRecord: PurchaseAndExpense = {
-      ...expense,
+      ...expenseFields,
       id,
-      status: 'PENDING',
-      created_at: new Date().toISOString(),
+      status: finalStatus,
+      approved_by: isAutoApproved ? expense.created_by : undefined,
+      approved_at: isAutoApproved ? nowIso : undefined,
+      created_at: nowIso,
     };
 
-    // Auto-journal in PENDING status
+    // Auto-journal (APPROVED langsung jika diinput Akuntan/Owner, atau PENDING jika operasional)
     const journals = generateExpenseJournals({
       transactionId: id,
       invoiceNumber: expense.invoice_number,
       category: expense.expense_category || 'Operasional',
       totalAmount: expense.total_amount,
       paymentMethod: expense.payment_method,
-      status: 'PENDING',
+      status: finalStatus,
       userId: expense.created_by,
       notes: expense.notes,
     });
@@ -414,7 +423,7 @@ export const mockDatabaseService = {
     list.unshift(newRecord);
     setStored('PURCHASES_EXPENSES', list);
 
-    fetch('/api/purchases', {
+    fetch('/api/expenses', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newRecord),

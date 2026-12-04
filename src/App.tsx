@@ -6,6 +6,7 @@ import { SidebarLayout, ActivePage } from './components/layout/SidebarLayout';
 import { isDistributorUser } from './components/layout/AppSidebar';
 import { LoginPage } from './pages/auth/LoginPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { DistributorDashboardPage } from './pages/distributor/DistributorDashboardPage';
 import { CashierDashboardPage } from './pages/cashier/CashierDashboardPage';
 import { AccountantDashboardPage } from './pages/accountant/AccountantDashboardPage';
 import { ExecutiveDashboardPage } from './pages/owner/ExecutiveDashboardPage';
@@ -42,7 +43,7 @@ export function App() {
   }, []);
 
   const getDefaultPageForRole = (role: UserRole, user?: User): ActivePage => {
-    if (role === 'distribusi' || isDistributorUser(user)) return 'delivery-order-list';
+    if (role === 'distribusi' || isDistributorUser(user)) return 'distributor-dashboard';
     if (role === 'admin' || role === 'cashier') return 'admin-dashboard';
     if (role === 'accountant') return 'accountant-dashboard';
     return 'executive-dashboard';
@@ -56,6 +57,7 @@ export function App() {
     setIsAuthenticated(true);
     sessionStorage.setItem(AUTH_STORAGE_KEY, 'true');
     setActivePage(getDefaultPageForRole(user.role, user));
+    mockDatabaseService.syncWithDatabase().catch(() => {});
   };
 
   const handleLogout = () => {
@@ -68,6 +70,7 @@ export function App() {
     mockDatabaseService.setCurrentUser(newUser);
     setCurrentUser(newUser);
     setActivePage(getDefaultPageForRole(newUser.role, newUser));
+    mockDatabaseService.syncWithDatabase().catch(() => {});
   };
 
   const renderActivePage = () => {
@@ -75,6 +78,8 @@ export function App() {
       // Role Dashboards (Always at the top of the sidebar)
       case 'admin-dashboard':
         return <AdminDashboardPage currentUser={currentUser} onNavigate={setActivePage} />;
+      case 'distributor-dashboard':
+        return <DistributorDashboardPage currentUser={currentUser} onNavigate={setActivePage} />;
       case 'cashier-dashboard':
         return <CashierDashboardPage currentUser={currentUser} onNavigate={setActivePage} />;
       case 'accountant-dashboard':
